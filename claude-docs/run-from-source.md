@@ -25,7 +25,7 @@ Still pulled as published `latest-dev` images: `event-forwarder`, `openchoreo-ui
 | inotify limit | see below |
 | Argo Helm repo (needed by the workflow-plane chart) | `helm repo add argo https://argoproj.github.io/argo-helm` |
 
-**Raise the inotify limit, and persist it.** The default `fs.inotify.max_user_instances=128` runs out once all planes are up. The k3d node alone used about 119. The symptom is `prometheus-operator` failing its liveness probe with no logs, which then crash-loops `metrics-adapter-prometheus`, `opencost` and `opentelemetry-collector`.
+**Raise the inotify limit, and persist it.** The default `fs.inotify.max_user_instances=128` runs out once all planes are up. The k3d node alone used about 119. The symptom is `prometheus-operator` failing its liveness probe with no logs, which then crash-loops `metrics-adapter-prometheus`, `opencost` and `opentelemetry-collector`. Its 40m CPU limit causes the same symptom; see step 2.7.
 
 ```bash
 sudo sysctl -w fs.inotify.max_user_instances=512
@@ -74,6 +74,16 @@ for c in install/helm/openchoreo-*; do helm dependency build $c; done
 
 # 2.6 Install all four planes from the local charts
 OPENCHOREO_HELM_REPO=$PWD/install/helm ./install/k3d/k3d-install.sh --with-build --with-observability
+
+# 2.7 Give prometheus-operator enough CPU to start. Its chart default limit (40m) gets it
+#     throttled in ~95% of CPU periods at startup, so it never starts listening before
+#     its liveness probe kills it at 30s, and it crash-loops. Retry if the OCI fetch fails.
+helm upgrade observability-metrics-prometheus \
+  oci://cr.openchoreo.dev/openchoreo/helm-charts/observability-metrics-prometheus \
+  --version 0.0.0-latest-dev -n openchoreo-observability-plane --reuse-values \
+  --set kube-prometheus-stack.prometheusOperator.resources.limits.cpu=500m \
+  --set kube-prometheus-stack.prometheusOperator.resources.requests.cpu=50m
+kubectl rollout status deploy/prometheus-operator -n openchoreo-observability-plane --timeout=180s
 ```
 
 Version numbers come from the top of `install/k3d/k3d-install.sh`. Update them from there if they change.
@@ -92,7 +102,7 @@ Before the control plane installs, re-running is safe. After it, run only the st
 | ESO or ThunderID `context deadline exceeded`, or PVCs stuck `Pending` (`create process timeout`) | in-cluster image pulls time out | step 2.3 (preload) |
 | ThunderID pod `Pending`: `persistentvolumeclaim "thunder-certs-pvc" not found` | leftover PVCs from a failed install were deleted after the retry created new ones | `helm uninstall thunder -n thunder; kubectl delete ns thunder`, then re-run |
 | `failed to perform "FetchReference" ... cr.openchoreo.dev ... exit status 1`, with a `WSL ... UtilAcceptVsock` line | Docker `credsStore: wincred.exe` (Rancher Desktop) fails intermittently when Helm calls it through WSL | retry. Pre-pull the charts with a retry loop, then install from the `.tgz` (see below) |
-| `prometheus-operator` restarting and the metrics pods crash-looping | inotify limit | section 1, then `kubectl delete pod` the operator and the crash-looping pods |
+| `prometheus-operator` killed by its liveness probe with no log output, and the metrics pods crash-looping | either the inotify limit (128) or its 40m CPU limit. Both look the same. | check `sysctl fs.inotify.max_user_instances` first (section 1). If it's 512 and the operator still fails, it's CPU: step 2.7. Then `kubectl delete pod` any crash-looping metrics pods. |
 
 Pre-pull the observability module charts with retries:
 
