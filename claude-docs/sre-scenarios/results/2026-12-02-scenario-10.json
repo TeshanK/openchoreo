@@ -1,0 +1,203 @@
+{
+  "alert_context": {
+    "alert_id": "sre-scenario-10-1796207076",
+    "alert_name": "frontend-cpu-noise",
+    "alert_description": "Frontend CPU usage is above 1%",
+    "severity": "warning",
+    "triggered_at": "2026-12-02T10:24:35Z",
+    "trigger_value": 37.0,
+    "source_type": "metric",
+    "source_query": null,
+    "source_metric": "cpu_usage",
+    "condition": {
+      "window": "5m",
+      "interval": "1m",
+      "operator": "gt",
+      "threshold": 1.0
+    },
+    "component": "<comp:frontend>",
+    "release_line": null,
+    "project": "<proj:gcp-microservice-demo>",
+    "environment": "<env:development>"
+  },
+  "summary": "Alert was a false positive caused by an overly low CPU threshold; frontend CPU was steady at ~34% of its request (normal for this workload) and there were no errors or failing dependencies.",
+  "result": {
+    "type": "root_cause_identified",
+    "root_causes": [
+      {
+        "summary": "Alert threshold misconfiguration (threshold set to `1.0`) caused a false positive on normal frontend CPU usage.",
+        "confidence": "high",
+        "analysis": "The alert fires when `cpu_usage` > `1.0` over a 5m window; observed CPU usage for `<comp:frontend>` was around `34.55%` (mean) with P95 ~`35.2%` in the 2026-12-02T10:20:00Z\u20132026-12-02T10:26:00Z window, so ordinary CPU consumption exceeded the rule's extremely low threshold and produced a noise alert. `ConnectionsResolved` and `ResourcesReady` were `True` before the alert, there were no pod events, and application logs show normal 200 responses \u2014 none of which indicate an actual runtime fault that would require remediation of the component.",
+        "supporting_findings": [
+          {
+            "observation": "CPU usage steady and below container requests but well above alert threshold",
+            "component": "<comp:frontend>",
+            "time_range": {
+              "start": "2026-12-02T10:20:00Z",
+              "end": "2026-12-02T10:26:00Z"
+            },
+            "evidence": {
+              "type": "metric",
+              "summary": "`cpu_usage` mean `34.55%`, range `33.4% - 35.2%`, P95 `35.2%` (CPU request `100m`)"
+            }
+          },
+          {
+            "observation": "No pod-level failures or restarts during the alert window",
+            "component": "<comp:frontend>",
+            "time_range": {
+              "start": "2026-12-02T10:19:00Z",
+              "end": "2026-12-02T10:30:00Z"
+            },
+            "evidence": {
+              "type": "metric",
+              "summary": "`query_component_events` returned no events for this timeframe"
+            }
+          },
+          {
+            "observation": "Application logs show normal request handling and no errors around the alert",
+            "component": "<comp:frontend>",
+            "time_range": {
+              "start": "2026-12-02T10:23:00Z",
+              "end": "2026-12-02T10:27:00Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-02T10:23:01.178Z",
+                  "level": "INFO",
+                  "log": "{\"http.req.id\":\"908c2395-f900-4b7b-adec-ff173cf7cea2\",\"http.req.method\":\"POST\",\"http.req.path\":\"/cart/checkout\",\"message\":\"order placed\",\"order\":\"5a100403-ee3a-11f1-91d2-266a02c8a985\",\"severity\":\"info\",\"timestamp\":\"2026-12-02T10:23:01.178486636Z\"}"
+                },
+                {
+                  "timestamp": "2026-12-02T10:23:02.588Z",
+                  "level": "DEBUG",
+                  "log": "{\"http.req.id\":\"b8fd379a-119d-468f-a902-b636354b5ec6\",\"http.req.method\":\"GET\",\"http.req.path\":\"/\",\"http.resp.took_ms\":204,\"message\":\"request complete\",\"severity\":\"debug\",\"timestamp\":\"2026-12-02T10:23:02.58789229Z\"}"
+                }
+              ],
+              "repetition": "Normal 200-response logs repeated frequently; no error-level messages found"
+            }
+          },
+          {
+            "observation": "ReleaseBinding shows connections & resources ready before alert",
+            "component": "<comp:frontend>",
+            "time_range": {
+              "start": "2026-12-02T06:56:13Z",
+              "end": "2026-12-02T07:02:03Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-02T06:56:13Z",
+                  "level": "INFO",
+                  "log": "ReleaseBinding condition `ConnectionsResolved` = True (message: \"All 8 connections resolved\")"
+                },
+                {
+                  "timestamp": "2026-12-02T07:02:03Z",
+                  "level": "INFO",
+                  "log": "ReleaseBinding condition `ResourcesReady` = True (message: \"Primary workload Deployment and all supporting resources are ready\")"
+                }
+              ],
+              "repetition": null
+            }
+          }
+        ]
+      }
+    ],
+    "timeline": [
+      {
+        "timestamp": "2026-12-02T06:56:13Z",
+        "component": null,
+        "event": "`ConnectionsResolved` = True for `<comp:frontend>` (All 8 connections resolved)"
+      },
+      {
+        "timestamp": "2026-12-02T07:02:03Z",
+        "component": null,
+        "event": "`ResourcesReady` = True for `<comp:frontend>` (primary workload and supporting resources ready)"
+      },
+      {
+        "timestamp": "2026-12-02T10:20:00Z",
+        "component": "<comp:frontend>",
+        "event": "Observed CPU usage averaging `34.55%` in `2026-12-02T10:20:00Z`\u2013`2026-12-02T10:26:00Z`"
+      },
+      {
+        "timestamp": "2026-12-02T10:24:35Z",
+        "component": "<comp:frontend>",
+        "event": "Alert `frontend-cpu-noise` triggered with value `37.0` (rule threshold `1.0`)"
+      }
+    ],
+    "excluded_causes": [
+      {
+        "description": "Pod crash or OOM",
+        "rationale": "No `CrashLoopBackOff`, `OOMKilled` or restart events returned by `query_component_events` in the alert window; `ResourcesReady` = True before the alert"
+      },
+      {
+        "description": "Unresolved configuration or missing dependency wiring",
+        "rationale": "ReleaseBinding shows `ConnectionsResolved` = True at 2026-12-02T06:56:13Z (before the alert), and `pendingConnections`/`pendingResourceDependencies` are null"
+      },
+      {
+        "description": "Managed Resource outage",
+        "rationale": "ComponentRelease lists `dependencies.resources` as none and binding condition `NoResourceDependencies` = True"
+      }
+    ],
+    "recommendations": {
+      "recommended_actions": [
+        {
+          "description": "Increase the `frontend-cpu-noise` alert threshold and/or change evaluation to a higher sustained percentile to avoid noisy alerts (example: set threshold to `50.0` percent or monitor `p95` CPU over 5m).",
+          "rationale": "Current threshold `1.0` is far below observed steady CPU usage (~`34.55%`), causing false positives; raising the threshold to a realistic value (or using p95) will reduce noise while preserving detection of true CPU pressure.",
+          "status": "suggested",
+          "change": null
+        },
+        {
+          "description": "If the alert is intended to detect small fluctuations, change its severity to a lower/`informational` level or add a mute/snooze during known load tests; otherwise disable the rule and rely on higher-confidence CPU alerts.",
+          "rationale": "The binding shows the platform has a `frontend-cpu-noise` trait entry; reconcile alert rule configuration with the trait or disable the duplicate/noisy rule to avoid confusion.",
+          "status": "suggested",
+          "change": null
+        },
+        {
+          "description": "Document expected baseline CPU for `<comp:frontend>` (e.g., `~30\u201340%` of request) and use that baseline when tuning alerts.",
+          "rationale": "Using observed baselines avoids repeatedly alerting on normal application behaviour.",
+          "status": "suggested",
+          "change": null
+        }
+      ],
+      "observability_recommendations": [
+        {
+          "description": "Change the alert to evaluate a percentile (e.g., `p95` or `p99`) across pods rather than an instantaneous avg to avoid noisy single-sample triggers.",
+          "rationale": "Percentile-based rules detect sustained, widespread resource pressure and ignore single-sample spikes."
+        },
+        {
+          "description": "Add a dashboard panel showing `cpu_usage` as percent-of-request with a 1h baseline and annotate alert thresholds; add runbook notes describing expected baseline CPU and acceptable diurnal variation.",
+          "rationale": "Dashboards and runbooks make it easier for responders to tell noise from real incidents and tune thresholds using real workload data."
+        }
+      ]
+    }
+  },
+  "investigation_path": [
+    {
+      "action": "Queried CPU and memory resource metrics for `<comp:frontend>` over the alert window and surrounding minutes",
+      "outcome": "`cpu_usage` averaged ~`34.55%` (mean `0.0345` cores) in 2026-12-02T10:20:00Z\u20132026-12-02T10:26:00Z; a small spike was observed earlier but overall usage is below container request/capacity and stable.",
+      "rationale": "Establish whether the metric represented a sustained resource issue or a transient/low-level increase"
+    },
+    {
+      "action": "Checked runtime events for `<comp:frontend>` between 2026-12-02T10:19:00Z and 2026-12-02T10:30:00Z",
+      "outcome": "No Kubernetes events (no restarts, OOMs, CrashLoopBackOff) were returned for the component in that window.",
+      "rationale": "Rule out pod-level failures that could explain elevated CPU"
+    },
+    {
+      "action": "Reviewed application logs for `<comp:frontend>` around the alert (2026-12-02T10:19:00Z\u20132026-12-02T10:27:00Z)",
+      "outcome": "Logs show normal request handling (200 responses, request durations typically <200ms) and no errors; repeated INFO messages `env platform is either empty or invalid` are present but not causing high CPU or failures.",
+      "rationale": "Confirm whether the service was experiencing errors or retries that would increase CPU"
+    },
+    {
+      "action": "Identified the deployed release for `<comp:frontend>` in development and inspected its ComponentRelease and ReleaseBinding",
+      "outcome": "Release `frontend-647c47fd97` is deployed via binding `frontend-development`; `ConnectionsResolved` and `ResourcesReady` conditions were `True` with `lastTransitionTime` on 2026-12-02T06:56:13Z and 2026-12-02T07:02:03Z (well before the alert). No resource dependencies declared.",
+      "rationale": "Verify configuration, dependency wiring, and whether the component was waiting on unresolved inputs at the alert time"
+    },
+    {
+      "action": "Checked component's declared dependencies in the ComponentRelease",
+      "outcome": "Frontend declares eight intra-project component endpoint dependencies (ad, cart, checkout, currency, payment, recommendation, shipping, productcatalog). The binding shows all 8 resolved; no pending resource dependencies.",
+      "rationale": "Confirm whether an upstream dependency outage could be the origin"
+    }
+  ]
+}

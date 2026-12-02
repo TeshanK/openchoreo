@@ -1,0 +1,213 @@
+{
+  "alert_context": {
+    "alert_id": "b527ada7-c149-499c-9d4c-5d7706f26363",
+    "alert_name": "cart-high-memory",
+    "alert_description": "Cart memory usage is above 50% of its limit for 2 minutes",
+    "severity": "critical",
+    "triggered_at": "2026-12-02T07:56:12Z",
+    "trigger_value": 52.970001220703125,
+    "source_type": "metric",
+    "source_query": null,
+    "source_metric": "memory_usage",
+    "condition": {
+      "window": "2m0s",
+      "interval": "1m0s",
+      "operator": "gt",
+      "threshold": 50.0
+    },
+    "component": "<comp:cart>",
+    "release_line": "main",
+    "project": "<proj:gcp-microservice-demo>",
+    "environment": "<env:development>"
+  },
+  "summary": "A deployment at 2026-12-02T07:52Z changed <comp:cart>'s configured memory limit down to `80Mi`; steady memory usage (~`43Mi`) therefore crossed the alert threshold (`>50%` of `80Mi`) and triggered the `cart-high-memory` alert at 2026-12-02T07:56:12Z.",
+  "result": {
+    "type": "root_cause_identified",
+    "root_causes": [
+      {
+        "summary": "A release/rollout at 2026-12-02T07:52Z changed <comp:cart>'s memory limit from the prior value (observed earlier as `256Mi`) to `80Mi`, causing otherwise-stable memory usage (~`43Mi`) to exceed the alert's `50%`-of-limit threshold.",
+        "confidence": "high",
+        "analysis": "Telemetry shows the cart pod's absolute memory usage stayed near `42\u201345 MiB` across the window, but the deployed ReleaseBinding after a rollout at `2026-12-02T07:52:29Z` set `memory.limit` to `80Mi`. That makes `~43Mi` equal to `~54%` of the new limit (above the `50%` threshold) even though the application's absolute memory consumption did not spike significantly. Earlier metrics (pre-rollout) included `256Mi` as the configured container memory, so the change in configured limit at rollout is the proximate cause of the percent-based alert.",
+        "supporting_findings": [
+          {
+            "observation": "At 2026-12-02T07:55:30Z\u219207:56:30Z <comp:cart> memory usage averaged `42.93 MiB` and `usage to limit` was `53.67%` (limit `80Mi`).",
+            "component": "<comp:cart>",
+            "time_range": {
+              "start": "2026-12-02T07:55:30Z",
+              "end": "2026-12-02T07:56:30Z"
+            },
+            "evidence": {
+              "type": "metric",
+              "summary": "Memory usage `42.93 MiB`, `usage to limit` `53.67%`, `requests` `64Mi`, `limits` `80Mi` (time range `2026-12-02T07:55:30Z`\u2192`2026-12-02T07:56:30Z`)"
+            }
+          },
+          {
+            "observation": "ReleaseBinding `cart-development` shows `componentTypeEnvironmentConfigs.resources.limits.memory = 80Mi` and Ready transitioned at `2026-12-02T07:52:29Z` (the rollout completion time).",
+            "component": "<comp:cart>",
+            "time_range": {
+              "start": "2026-12-02T07:52:29Z",
+              "end": "2026-12-02T07:52:29Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-02T07:52:29Z",
+                  "level": "INFO",
+                  "log": "ReleaseBinding `cart-development` Ready (ResourcesReady/Ready at 2026-12-02T07:52:29Z) and `componentTypeEnvironmentConfigs.resources.limits.memory` set to `80Mi`"
+                }
+              ],
+              "repetition": null
+            }
+          },
+          {
+            "observation": "A rollout for <comp:cart> started at `2026-12-02T07:52:14Z` and the Deployment succeeded at `2026-12-02T07:52:29Z`, replacing the running pod.",
+            "component": "<comp:cart>",
+            "time_range": {
+              "start": "2026-12-02T07:52:14Z",
+              "end": "2026-12-02T07:52:29Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-02T07:52:14Z",
+                  "level": "INFO",
+                  "log": "DeploymentStarted for componentRelease `cart-b5cf57755`"
+                },
+                {
+                  "timestamp": "2026-12-02T07:52:29Z",
+                  "level": "INFO",
+                  "log": "DeploymentSucceeded for componentRelease `cart-b5cf57755`"
+                }
+              ],
+              "repetition": null
+            }
+          },
+          {
+            "observation": "Earlier metrics (window `2026-12-02T07:30:00Z`\u2192`2026-12-02T08:00:00Z`) included `memory.limit` / `memory.request` values of `256Mi` (showing the prior configured limit before rollout).",
+            "component": "<comp:cart>",
+            "time_range": {
+              "start": "2026-12-02T07:30:00Z",
+              "end": "2026-12-02T08:00:00Z"
+            },
+            "evidence": {
+              "type": "metric",
+              "summary": "Earlier aggregated metrics reported `memory.requests` `256Mi` and `memory.limits` `256Mi` for the component (pre-rollout samples)"
+            }
+          }
+        ]
+      }
+    ],
+    "timeline": [
+      {
+        "timestamp": "2026-12-02T07:52:14Z",
+        "component": null,
+        "event": "`DeploymentStarted` for <comp:cart> (ComponentRelease `cart-b5cf57755`)"
+      },
+      {
+        "timestamp": "2026-12-02T07:52:17Z",
+        "component": null,
+        "event": "New pod created/scheduled for <comp:cart> (replica scaled 0\u21921)"
+      },
+      {
+        "timestamp": "2026-12-02T07:52:29Z",
+        "component": null,
+        "event": "`DeploymentSucceeded`; ReleaseBinding `cart-development` Ready and `ResourcesReady`"
+      },
+      {
+        "timestamp": "2026-12-02T07:55:30Z",
+        "component": "<comp:cart>",
+        "event": "Memory usage samples around `42\u201345 MiB` observed"
+      },
+      {
+        "timestamp": "2026-12-02T07:56:12Z",
+        "component": "<comp:cart>",
+        "event": "Alert `cart-high-memory` fired (`memory_usage` > `50%` for 2m window) at reported value `52.97`"
+      }
+    ],
+    "excluded_causes": [
+      {
+        "description": "Managed Resource `redis` outage",
+        "rationale": "`redis` and its binding `redis-development` are Ready; outputs (host, port, connectionString) were resolved at `2026-12-02T06:41:55Z` \u2014 no evidence of Redis failure during the alert window"
+      },
+      {
+        "description": "Application crash, OOMKilled, or memory leak causing a sudden spike",
+        "rationale": "No `OOMKilled`, CrashLoopBackOff, or error-level logs were observed in <comp:cart> logs around the alert; memory usage was steady (no sharp spike) and the pod started normally after the rollout"
+      }
+    ],
+    "recommendations": {
+      "recommended_actions": [
+        {
+          "description": "Restore ReleaseBinding `cart-development` memory requests and limits to their previous configured sizing.",
+          "rationale": "ReleaseBinding `cart-development` currently has `componentTypeEnvironmentConfigs.resources.limits.memory = 80Mi` and `requests.memory = 64Mi` (Ready transitioned at 2026-12-02T07:52:29Z). Telemetry shows steady absolute usage (~42\u201345Mi). Restoring the prior configured sizing prevents percent-of-limit alerts firing for the same absolute usage and addresses the RCA finding that the rollout decreased the limit.",
+          "status": "revised",
+          "change": {
+            "target_kind": "ReleaseBinding",
+            "release_binding": "cart-development",
+            "env": [],
+            "files": [],
+            "fields": [
+              {
+                "json_pointer": "/spec/componentTypeEnvironmentConfigs/resources/limits/memory",
+                "value": "256Mi"
+              },
+              {
+                "json_pointer": "/spec/componentTypeEnvironmentConfigs/resources/requests/memory",
+                "value": "256Mi"
+              }
+            ]
+          }
+        },
+        {
+          "description": "If the 80Mi limit is intentional, update the alerting rule or thresholds to match the new sizing (for example use an absolute memory threshold in MiB or raise the percent threshold), and/or optimize the application to reduce memory usage below `40Mi`.",
+          "rationale": "The current alert is percent-of-limit based; an intentional lower limit requires either different alert logic or an application change to avoid noisy/false-positive alerts.",
+          "status": "suggested",
+          "change": null
+        }
+      ],
+      "observability_recommendations": [
+        {
+          "description": "Annotate or correlate deployment rollouts with metrics/alerts (add rollout timestamps to the metrics/alert payload or create a short `silence-on-deploy` window), so changes to limits during a rollout are visible when percent-based alerts fire.",
+          "rationale": "This alert was driven by a config change at rollout; making deployments visible to the alerting pipeline reduces time to identify deployment-caused alerts"
+        },
+        {
+          "description": "Consider alerting on absolute memory usage (MiB) or add a companion absolute-threshold alert in addition to percent-of-limit rules.",
+          "rationale": "Percent-of-limit alerts can be noisy across configuration changes; an absolute threshold prevents configuration-only changes from producing misleading critical alerts"
+        }
+      ]
+    }
+  },
+  "investigation_path": [
+    {
+      "action": "Queried resource metrics for <comp:cart> over the alert window",
+      "outcome": "`memory_usage` at 2026-12-02T07:55:30Z\u219207:56:30Z averaged `42.93 MiB` and `usage to limit` was `53.67%` (limit `80Mi`), matching the alert condition",
+      "rationale": "Establish whether memory actually exceeded threshold and what limit was configured at alert time"
+    },
+    {
+      "action": "Fetched component release and release binding for <comp:cart> (main line)",
+      "outcome": "Deployed ComponentRelease is `cart-b5cf57755` (createdAt `2026-12-02T07:52:14Z`). ReleaseBinding `cart-development` shows memory `limits: 80Mi`, `requests: 64Mi` and Ready condition transitioned at `2026-12-02T07:52:29Z`",
+      "rationale": "Confirm the runtime configuration (memory limits/requests) that the metric is evaluated against"
+    },
+    {
+      "action": "Queried component events for <comp:cart>",
+      "outcome": "A rollout started at `2026-12-02T07:52:14Z` and completed at `2026-12-02T07:52:29Z` (DeploymentStarted/DeploymentSucceeded events). New pod created and started at that time",
+      "rationale": "Correlate config change/deploy timing with when the new memory limit took effect"
+    },
+    {
+      "action": "Paged <comp:cart> logs across 2026-12-02T07:30 \u2192 2026-12-02T08:10 to check app behaviour",
+      "outcome": "Normal request handling logs (GetCartAsync/AddItemAsync) before and after the rollout; no errors, OOMKilled, or crash-loop messages were found in the alert window",
+      "rationale": "Check for application errors or OOMs that could indicate a runtime fault rather than a config change"
+    },
+    {
+      "action": "Checked managed Resource `redis` declared by <comp:cart>",
+      "outcome": "Resource `redis` and its binding `redis-development` are Ready; outputs (host, port, connectionString) resolved before the alert",
+      "rationale": "Rule out an upstream Resource outage as cause of increased memory usage"
+    },
+    {
+      "action": "Compared earlier and later metrics around the deployment",
+      "outcome": "Metrics taken earlier (07:30\u219208:00 aggregate) included samples showing a previously-configured container limit of `256Mi` while post-rollout samples reflect `80Mi` limit \u2014 indicating the effective memory limit decreased when the new release was applied",
+      "rationale": "Show that percent-based alerting changed behaviour because the denominator (limit) changed at rollout"
+    }
+  ]
+}

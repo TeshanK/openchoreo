@@ -1,0 +1,209 @@
+{
+  "alert_context": {
+    "alert_id": "16541406-ce73-4ad6-9d7e-2d25ec4d95a8",
+    "alert_name": "frontend-rpc-unavailable",
+    "alert_description": "Frontend logs show gRPC calls failing with code = Unavailable",
+    "severity": "critical",
+    "triggered_at": "2026-12-02T09:13:21Z",
+    "trigger_value": 11.0,
+    "source_type": "log",
+    "source_query": "rpc error: code = Unavailable",
+    "source_metric": null,
+    "condition": {
+      "window": "5m0s",
+      "interval": "1m0s",
+      "operator": "gt",
+      "threshold": 5.0
+    },
+    "component": "<comp:frontend>",
+    "release_line": "main",
+    "project": "<proj:gcp-microservice-demo>",
+    "environment": "<env:development>"
+  },
+  "summary": "The alert was caused by `<comp:checkout>` crashlooping after `<comp:email>` was undeployed; frontend gRPC calls to checkout timed out and produced `Unavailable` errors.",
+  "result": {
+    "type": "root_cause_identified",
+    "root_causes": [
+      {
+        "summary": "`<comp:email>` was undeployed in development causing `<comp:checkout>` to start without the required `EMAIL_SERVICE_ADDR` env var and crashloop; frontend's gRPC calls to checkout then timed out and returned `Unavailable`.",
+        "confidence": "high",
+        "analysis": "Frontend's errors are `rpc error: code = Unavailable` with `dial tcp ...:5050: i/o timeout` (checkout's gRPC port). `<comp:checkout>` logs show an immediate panic `environment variable \"EMAIL_SERVICE_ADDR\" not set` starting `2026-12-02T09:13:23Z`. `<comp:email>`'s ReleaseBinding is `Undeploy` with `Resources undeployed` lastTransitionTime `2026-12-02T09:13:20Z`, which precedes the checkout panic and the frontend failures. This sequence `email undeployed` \u2192 `checkout missing env` \u2192 `checkout crashloop` \u2192 `frontend RPC Unavailable` directly explains the alert.",
+        "supporting_findings": [
+          {
+            "observation": "Frontend observed repeated gRPC Unavailable errors when calling port 5050 (checkout) with TCP dial timeouts",
+            "component": "<comp:frontend>",
+            "time_range": {
+              "start": "2026-12-02T09:13:45Z",
+              "end": "2026-12-02T09:14:54Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-02T09:13:45.042Z",
+                  "level": "ERROR",
+                  "log": "{\"error\":\"failed to complete the order: rpc error: code = Unavailable desc = connection error: desc = \\\"transport: Error while dialing: dial tcp 10.43.154.112:5050: i/o timeout\\\"\",\"http.req.id\":\"6bff9d24-39f6-435d-a9be-a2a58102a64e\",\"http.req.path\":\"/cart/checkout\",\"message\":\"request error\",\"timestamp\":\"2026-12-02T09:13:45.042167421Z\"}"
+                },
+                {
+                  "timestamp": "2026-12-02T09:14:01.144Z",
+                  "level": "ERROR",
+                  "log": "{\"error\":\"failed to complete the order: rpc error: code = Unavailable desc = connection error: desc = \\\"transport: Error while dialing: dial tcp 10.43.154.112:5050: i/o timeout\\\"\",\"http.req.id\":\"2ce1c1a8-4411-400a-bdaf-97e34f5e2a41\",\"http.req.path\":\"/cart/checkout\",\"message\":\"request error\",\"timestamp\":\"2026-12-02T09:14:01.144245815Z\"}"
+                }
+              ],
+              "repetition": "This error repeated many times between `2026-12-02T09:13:45Z` and `2026-12-02T09:14:54Z` (see logs above)."
+            }
+          },
+          {
+            "observation": "`<comp:checkout>` repeatedly crashed on startup because the `EMAIL_SERVICE_ADDR` env var was missing",
+            "component": "<comp:checkout>",
+            "time_range": {
+              "start": "2026-12-02T09:13:23Z",
+              "end": "2026-12-02T09:15:00Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-02T09:13:23.073Z",
+                  "level": "INFO",
+                  "log": "panic: environment variable \"EMAIL_SERVICE_ADDR\" not set"
+                },
+                {
+                  "timestamp": "2026-12-02T09:14:01.174Z",
+                  "level": "INFO",
+                  "log": "panic: environment variable \"EMAIL_SERVICE_ADDR\" not set"
+                }
+              ],
+              "repetition": "The same panic is logged on each restart attempt (observed at `09:13:23Z`, `09:13:35Z`, `09:14:01Z`, `09:15:00Z`)."
+            }
+          },
+          {
+            "observation": "`<comp:email>` was undeployed in development immediately before checkout began failing",
+            "component": "<comp:email>",
+            "time_range": {
+              "start": "2026-12-02T09:13:20Z",
+              "end": "2026-12-02T09:13:20Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-02T09:13:20Z",
+                  "level": "INFO",
+                  "log": "ReleaseBinding condition: Resources undeployed (email-development) -- `Resources undeployed`, lastTransitionTime `2026-12-02T09:13:20Z`"
+                }
+              ],
+              "repetition": null
+            }
+          }
+        ]
+      }
+    ],
+    "timeline": [
+      {
+        "timestamp": "2026-12-02T09:13:20Z",
+        "component": "<comp:email>",
+        "event": "`<comp:email>` ReleaseBinding transitioned to `Undeploy` / `Resources undeployed`"
+      },
+      {
+        "timestamp": "2026-12-02T09:13:20Z",
+        "component": "<comp:checkout>",
+        "event": "`<comp:checkout>` ReleaseBinding `ConnectionsResolved` / `Ready` transitioned to `False` with message `1 connections pending, 5 resolved`"
+      },
+      {
+        "timestamp": "2026-12-02T09:13:21Z",
+        "component": "<comp:checkout>",
+        "event": "Deployment rollout for `checkout-development` started (pod created / started)"
+      },
+      {
+        "timestamp": "2026-12-02T09:13:23Z",
+        "component": "<comp:checkout>",
+        "event": "Pod started then entered BackOff; logs show panic `environment variable \"EMAIL_SERVICE_ADDR\" not set` (container crash)"
+      },
+      {
+        "timestamp": "2026-12-02T09:13:45Z",
+        "component": "<comp:frontend>",
+        "event": "Frontend began logging `rpc error: code = Unavailable ... dial tcp ...:5050: i/o timeout` when calling checkout"
+      },
+      {
+        "timestamp": "2026-12-02T09:13:21Z",
+        "component": null,
+        "event": "Alert `frontend-rpc-unavailable` recorded with triggered_at `2026-12-02T09:13:21Z` (rule window 5m)"
+      }
+    ],
+    "excluded_causes": [
+      {
+        "description": "Network-wide partition or CNI outage",
+        "rationale": "Other components' connections (cart, payment, currency, productcatalog, etc.) remained resolved and healthy in frontend's binding and no cluster-wide network events were observed in component events; frontend's errors were specifically to the checkout IP:5050"
+      },
+      {
+        "description": "Cart service failure",
+        "rationale": "Cart `<comp:cart>` is `Active`/`Ready` and its endpoint uses port 7070; frontend logs show failures to port 5050 (checkout), not 7070"
+      }
+    ],
+    "recommendations": {
+      "recommended_actions": [
+        {
+          "description": "Restore `<comp:email>` in `<env:development>` (re-create or re-bind its ReleaseBinding) to restore the environment variable injection for dependents such as `<comp:checkout>`.",
+          "rationale": "Immediate mitigation: checkout requires `EMAIL_SERVICE_ADDR` (injected from the email connection). Restoring `<comp:email>` will allow `<comp:checkout>` to start without panicking and remove frontend RPC failures.",
+          "status": "suggested",
+          "change": null
+        },
+        {
+          "description": "Update `<comp:checkout>`'s configuration to tolerate a missing email connection or make the email dependency optional (either by adding a defensive default or making the consumer handle absence gracefully). Review the component's startup behaviour so it does not crash when a dependency is unresolved.",
+          "rationale": "Prevent recurrence from transient or intentional undeploys: a missing dependency should not cause the entire service to crash. This is a change to the component's release (or image) to handle absent env bindings more gracefully. If a code change is required, coordinate with the owning team; alternatively provide a stub `EMAIL_SERVICE_ADDR` via a `workloadOverride` in the ReleaseBinding when email is intentionally removed.",
+          "status": "suggested",
+          "change": null
+        },
+        {
+          "description": "Add a platform-level guard or policy before undeploying components that are dependencies (or require an approval step) to avoid accidental undeploy of services with active dependents.",
+          "rationale": "The undeploy of `<comp:email>` propagated to runtime failures. Preventing accidental undeploys of components that have dependents reduces blast radius.",
+          "status": "suggested",
+          "change": null
+        }
+      ],
+      "observability_recommendations": [
+        {
+          "description": "Create an alert on critical dependency `ConnectionsResolved: False` or `PendingConnections > 0` for important downstream services (e.g., checkout) so dependency wiring failures are detected before downstream crashloops appear.",
+          "rationale": "The binding conditions showed `ConnectionsResolved` flipped to `False` at `09:13:20Z` before the checkout panic; surfacing that earlier would give a faster, actionable signal about wiring problems."
+        },
+        {
+          "description": "Add an alert for repeated `panic` logs or CrashLoopBackOff on `<comp:checkout>` and/or an SLO for gRPC availability to checkout; include runbook links explaining to check dependent components' bindings (email).",
+          "rationale": "Crashloop or startup panics should trigger an operational alert so the dependency problem can be resolved before user-visible errors in the frontend."
+        }
+      ]
+    }
+  },
+  "investigation_path": [
+    {
+      "action": "Checked frontend ReleaseBinding (list_release_bindings + get_release_binding) to identify deployed release and resolved connections",
+      "outcome": "`frontend-development` is Active/Ready and had `checkout` resolved at `checkout.dp-default-gcp-microserv-development-4b8b4fdc.svc.cluster.local:5050`",
+      "rationale": "Confirm which release and endpoints frontend used when the alert fired"
+    },
+    {
+      "action": "Queried `<comp:frontend>` logs around alert time for `rpc error: code = Unavailable`",
+      "outcome": "Multiple repeated errors showing `dial tcp 10.43.154.112:5050: i/o timeout` when calling downstream gRPC (checkout)",
+      "rationale": "Establish symptom and the remote IP/port frontend was trying to reach"
+    },
+    {
+      "action": "Read `<comp:frontend>` ComponentRelease to list declared dependencies",
+      "outcome": "Frontend declares a `checkout` grpc dependency (envBinding `CHECKOUT_SERVICE_ADDR`), so outbound failures point to the `<comp:checkout>` dependency",
+      "rationale": "Map the observed remote address to a declared dependency"
+    },
+    {
+      "action": "Checked `<comp:checkout>` ReleaseBinding and logs/events (list_release_bindings, get_release_binding, query_component_logs, query_component_events)",
+      "outcome": "Checkout had `ConnectionsResolved` / `Ready` flip to `False` at `2026-12-02T09:13:20Z` (1 pending connection). Logs show repeated panics: `environment variable \"EMAIL_SERVICE_ADDR\" not set` starting at `2026-12-02T09:13:23Z`. Events show pod restart/backoff around the same times.",
+      "rationale": "Investigate the dependency that frontend was dialing and check why it became unavailable"
+    },
+    {
+      "action": "Checked `<comp:email>` ReleaseBinding (list_release_bindings + get_release_binding)",
+      "outcome": "`<comp:email>` is `Undeploy` in development; its ReleaseBinding shows `Resources undeployed` with lastTransitionTime `2026-12-02T09:13:20Z`",
+      "rationale": "Verify why checkout's EMAIL_SERVICE_ADDR env var was missing"
+    },
+    {
+      "action": "Correlated timelines",
+      "outcome": "Email undeploy at `09:13:20Z` \u2192 checkout ConnectionsResolved/Ready False at `09:13:20Z` \u2192 checkout panic and pod BackOff from `09:13:23Z` \u2192 frontend gRPC `Unavailable` errors starting shortly after (first seen `09:13:45Z`)",
+      "rationale": "Establish causal chain and ordering"
+    }
+  ]
+}

@@ -1,0 +1,203 @@
+{
+  "alert_context": {
+    "alert_id": "68b97be5-7d94-4008-894d-98dfbe1535a8",
+    "alert_name": "recommendation-high-cpu",
+    "alert_description": "Recommendation CPU usage is above 50% of its limit for 2 minutes",
+    "severity": "critical",
+    "triggered_at": "2026-12-02T07:11:39Z",
+    "trigger_value": 86.02999877929688,
+    "source_type": "metric",
+    "source_query": null,
+    "source_metric": "cpu_usage",
+    "condition": {
+      "window": "2m0s",
+      "interval": "1m0s",
+      "operator": "gt",
+      "threshold": 50.0
+    },
+    "component": "<comp:recommendation>",
+    "release_line": "main",
+    "project": "<proj:gcp-microservice-demo>",
+    "environment": "<env:development>"
+  },
+  "summary": "High CPU alert on <comp:recommendation> was caused by an undersized CPU request/limit (`10m`) on its binding: normal request traffic produced CPU usage near or above that tiny limit, triggering the percent-of-limit alert.",
+  "result": {
+    "type": "root_cause_identified",
+    "root_causes": [
+      {
+        "summary": "Runtime CPU request/limit on `<comp:recommendation>` was misconfigured to `10m`, too small for normal request load, causing CPU usage to reach a high percentage of the limit and trigger the percent-of-limit alert.",
+        "confidence": "high",
+        "analysis": "The release binding for `<comp:recommendation>` sets `requests.cpu` and `limits.cpu` to `10m` while observed pod CPU samples peaked around `0.0358` cores (`35.8m`) and averaged `0.0107` cores (`10.7m`) during the alert window; with a `10m` configured limit, these normal usage samples are at or above the alert threshold (`>50%` of `10m`) and produced CPU pressure/throttling warnings in metrics. The binding's `ConnectionsResolved` condition became `True` at `2026-12-02T06:56:12Z` (before the alert), so the service had its upstream dependency available while it handled requests; there are many `[Recv ListRecommendations]` log lines (high request rate) during the same period, consistent with CPU usage being driven by normal traffic against an undersized CPU limit.",
+        "supporting_findings": [
+          {
+            "observation": "The release binding applied CPU requests and limits of `10m` to `<comp:recommendation>` (main line).",
+            "component": "<comp:recommendation>",
+            "time_range": {
+              "start": "2026-12-02T06:56:11Z",
+              "end": "2026-12-02T07:15:00Z"
+            },
+            "evidence": {
+              "type": "metric",
+              "summary": "`componentTypeEnvironmentConfigs.resources.requests.cpu` and `limits.cpu` are `10m` in the binding; observed CPU samples in the alert window: mean `0.0107` cores (10.7m), max `0.0358` cores (35.8m), P95 `0.0336` cores (33.6m), showing usage near/above the tiny configured limit"
+            }
+          },
+          {
+            "observation": "The service is receiving sustained request traffic during the alert window (many ListRecommendations requests).",
+            "component": "<comp:recommendation>",
+            "time_range": {
+              "start": "2026-12-02T06:58:51Z",
+              "end": "2026-12-02T07:00:05Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-02T06:56:54.823Z",
+                  "level": "INFO",
+                  "log": "initializing recommendationservice"
+                },
+                {
+                  "timestamp": "2026-12-02T06:58:51.303Z",
+                  "level": "INFO",
+                  "log": "[Recv ListRecommendations] product_ids=['L9ECAV7KIM', '6E92ZMYYFZ', 'LS4PSXUNUM', '1YMWWN1N4O', '9SIQT8TOJO']"
+                },
+                {
+                  "timestamp": "2026-12-02T06:59:30.457Z",
+                  "level": "INFO",
+                  "log": "[Recv ListRecommendations] product_ids=['1YMWWN1N4O', 'L9ECAV7KIM', '2ZYFJ3GM2N', '9SIQT8TOJO', '6E92ZMYYFZ']"
+                }
+              ],
+              "repetition": "`[Recv ListRecommendations]` log lines repeated frequently across the window (many occurrences between `2026-12-02T06:58:51Z` and `2026-12-02T07:00:03Z`), indicating sustained traffic"
+            }
+          },
+          {
+            "observation": "Upstream dependency `<comp:productcatalog>` was available and not overloaded during the incident.",
+            "component": "<comp:productcatalog>",
+            "time_range": {
+              "start": "2026-12-02T06:54:45Z",
+              "end": "2026-12-02T07:15:00Z"
+            },
+            "evidence": {
+              "type": "metric",
+              "summary": "Productcatalog CPU usage low (mean `0.0066` cores / 6.56m) and its ReleaseBinding status `Ready` at `2026-12-02T06:56:35Z`, so it did not cause recommendation to increase CPU"
+            }
+          }
+        ]
+      }
+    ],
+    "timeline": [
+      {
+        "timestamp": "2026-12-02T06:56:11Z",
+        "component": "<comp:recommendation>",
+        "event": "`recommendation` release binding `recommendation-development` created; `ConnectionsResolved` became `True` at `2026-12-02T06:56:12Z`"
+      },
+      {
+        "timestamp": "2026-12-02T06:56:54Z",
+        "component": "<comp:recommendation>",
+        "event": "Recommendation service initialized and started (container logs show initialization)"
+      },
+      {
+        "timestamp": "2026-12-02T06:58:51Z",
+        "component": "<comp:recommendation>",
+        "event": "Sustained request traffic observed (`[Recv ListRecommendations]` log entries begin and repeat)"
+      },
+      {
+        "timestamp": "2026-12-02T07:08:19Z",
+        "component": "<comp:recommendation>",
+        "event": "Deployment rollout to `recommendation-67dc4cb4df` started and completed (DeploymentSucceeded at `2026-12-02T07:08:19Z`)"
+      },
+      {
+        "timestamp": "2026-12-02T07:11:39Z",
+        "component": null,
+        "event": "Alert `recommendation-high-cpu` fired: CPU usage > 50% of limit (trigger value `86.03`)"
+      }
+    ],
+    "excluded_causes": [
+      {
+        "description": "Upstream dependency `<comp:productcatalog>` was overloaded",
+        "rationale": "Productcatalog binding is `Ready` at `2026-12-02T06:56:35Z` and its CPU usage is low (mean `0.0066` cores / 6.56m) in the same window, so it did not cause recommendation to consume more CPU."
+      },
+      {
+        "description": "Container crash loops or OOMKills on `<comp:recommendation>`",
+        "rationale": "No CrashLoopBackOff, OOMKilled, or error-level logs were found in events/logs during the alert window; events show normal `Container started` and `DeploymentSucceeded` messages."
+      },
+      {
+        "description": "Unresolved connections or missing dependency wiring",
+        "rationale": "ReleaseBinding shows `ConnectionsResolved: True` at `2026-12-02T06:56:12Z` and `resolvedConnections` contains `<comp:productcatalog>`, so the component had its declared dependency values injected before the alert."
+      }
+    ],
+    "recommendations": {
+      "recommended_actions": [
+        {
+          "description": "Increase CPU requests and limits on ReleaseBinding `recommendation-development` (component `recommendation`) by updating `/spec/componentTypeEnvironmentConfigs/resources/requests/cpu` and `/spec/componentTypeEnvironmentConfigs/resources/limits/cpu`.",
+          "rationale": "The binding currently sets both requests.cpu and limits.cpu to `10m` while observed P95/peaks in the alert window were ~33.6m/35.8m; raising the configured CPU prevents normal traffic from appearing as high-percent-of-limit and avoids throttling.",
+          "status": "revised",
+          "change": {
+            "target_kind": "ReleaseBinding",
+            "release_binding": "recommendation-development",
+            "env": [],
+            "files": [],
+            "fields": [
+              {
+                "json_pointer": "/spec/componentTypeEnvironmentConfigs/resources/requests/cpu",
+                "value": "100m"
+              },
+              {
+                "json_pointer": "/spec/componentTypeEnvironmentConfigs/resources/limits/cpu",
+                "value": "100m"
+              }
+            ]
+          }
+        },
+        {
+          "description": "Add an autoscaling trait (Horizontal Pod Autoscaler) to `<comp:recommendation>` with a sensible minReplicas (>=1) and target CPU utilization, or configure a scaling trait in the release line so the service can scale out under real load.",
+          "rationale": "Scaling by replica count prevents a single pod with small CPU limit from becoming the choke point; combined with a reasonable CPU request/limit it helps maintain capacity during traffic spikes",
+          "status": "suggested",
+          "change": null
+        }
+      ],
+      "observability_recommendations": [
+        {
+          "description": "Add a metric/alert for container CPU throttling (or platform equivalent) and a dashboard showing CPU usage in millicores alongside configured requests/limits for `<comp:recommendation>`.",
+          "rationale": "Shows when containers are being throttled and makes it easier to correlate percent-of-limit alerts with throttling and real CPU consumption"
+        },
+        {
+          "description": "Instrument or enable periodic profiling (temporarily re-enable profiler) if CPU usage remains unexpectedly high after increasing limits, to identify hot code paths.",
+          "rationale": "If increased CPU allocation still results in high absolute CPU usage, profiling will help the application team find expensive operations; currently `DISABLE_PROFILER=1` is set in the release and can be toggled for investigation"
+        }
+      ]
+    }
+  },
+  "investigation_path": [
+    {
+      "action": "Queried CPU and memory metrics for `<comp:recommendation>` (2026-12-02T06:45:00Z\u20132026-12-02T07:15:00Z)",
+      "outcome": "Observed CPU usage spikes and an overall usage-to-limit ratio above 50% in the alert window; CPU usage samples: mean `0.0107` cores (10.7m), max `0.0358` cores (35.8m), P95 `0.0336` cores (33.6m). Metrics reported configured requests/limits inconsistent with binding data (see binding) but show CPU pressure and spikes.",
+      "rationale": "Establish whether real CPU usage justified the alert and whether throttling occurred"
+    },
+    {
+      "action": "Listed release bindings and read `<comp:recommendation>` binding (`recommendation-development`)",
+      "outcome": "Found the deployed release `recommendation-67dc4cb4df` in `<env:development>` on the `main` line; binding status `Ready` with `ConnectionsResolved` True at `2026-12-02T06:56:12Z`.",
+      "rationale": "Identify the exact release and runtime configuration for the alerting component"
+    },
+    {
+      "action": "Read `<comp:recommendation>` release binding details",
+      "outcome": "Binding's `componentTypeEnvironmentConfigs.resources` set `requests.cpu` and `limits.cpu` to `10m` (10 millicores). No pending connections or resources.",
+      "rationale": "Confirm runtime CPU requests/limits actually applied to the workload"
+    },
+    {
+      "action": "Queried logs for `<comp:recommendation>` across the alert window",
+      "outcome": "Service started successfully and then shows sustained, high-rate request handling (`[Recv ListRecommendations]` messages) beginning ~`2026-12-02T06:58:51Z` and continuing through the alert window. No ERROR or OOM logs found.",
+      "rationale": "Check whether the process was faulting or under load"
+    },
+    {
+      "action": "Queried component events for `<comp:recommendation>`",
+      "outcome": "Multiple deployment rollouts recorded (recent release `recommendation-67dc4cb4df` rolled out and succeeded at `2026-12-02T07:08:19Z`); no OOMKilled or CrashLoopBackOff events. Replica scaled to 1 at `2026-12-02T07:01:54Z`.",
+      "rationale": "Look for restarts or container lifecycle events that could explain CPU anomalies"
+    },
+    {
+      "action": "Inspected declared component dependency `<comp:productcatalog>` (from the component release)",
+      "outcome": "Dependency `productcatalog` is resolved in the binding and `Ready`. Its CPU usage is low (mean `0.0066` cores / 6.56m) and its binding is `Ready` at `2026-12-02T06:56:35Z` \u2014 no evidence that an upstream overload caused recommendation to spin",
+      "rationale": "Follow the dependency chain to rule out upstream causes"
+    }
+  ]
+}

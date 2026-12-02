@@ -1,0 +1,205 @@
+{
+  "alert_context": {
+    "alert_id": "caaa4707-be92-45f5-81eb-3b8ef0070431",
+    "alert_name": "frontend-rpc-unavailable",
+    "alert_description": "Frontend logs show gRPC calls failing with code = Unavailable",
+    "severity": "critical",
+    "triggered_at": "2026-12-02T08:23:00Z",
+    "trigger_value": 43.0,
+    "source_type": "log",
+    "source_query": "rpc error: code = Unavailable",
+    "source_metric": null,
+    "condition": {
+      "window": "5m0s",
+      "interval": "1m0s",
+      "operator": "gt",
+      "threshold": 5.0
+    },
+    "component": "<comp:frontend>",
+    "release_line": "main",
+    "project": "<proj:gcp-microservice-demo>",
+    "environment": "<env:development>"
+  },
+  "summary": "Repeated `rpc error: code = Unavailable` in <comp:frontend> was caused by `<comp:productcatalog>` being scaled to zero (no pods) so frontend's gRPC calls timed out.",
+  "result": {
+    "type": "root_cause_identified",
+    "root_causes": [
+      {
+        "summary": "<comp:productcatalog> was scaled to zero (no running pods) in the development binding, causing frontend gRPC dial attempts to time out and return `Unavailable`.",
+        "confidence": "high",
+        "analysis": "Frontend logs show repeated `dial tcp 10.43.21.81:3550: i/o timeout` errors when calling the product catalog gRPC endpoint; the productcatalog ReleaseBinding shows `componentTypeEnvironmentConfigs.replicas: 0` and events record a scale-down at `2026-12-02T08:22:59Z`\u2014before the alert at `2026-12-02T08:23:00Z`\u2014so the service had no pods to accept connections when the frontend calls began.",
+        "supporting_findings": [
+          {
+            "observation": "Frontend emitted many gRPC `Unavailable` errors with a consistent dial timeout to `10.43.21.81:3550` beginning shortly after the alert time.",
+            "component": "<comp:frontend>",
+            "time_range": {
+              "start": "2026-12-02T08:23:19.964Z",
+              "end": "2026-12-02T08:24:20.877Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-02T08:23:19.964Z",
+                  "level": "ERROR",
+                  "log": "{\"error\":\"could not retrieve product: rpc error: code = Unavailable desc = connection error: desc = \\\"transport: Error while dialing: dial tcp 10.43.21.81:3550: i/o timeout\\\"\",\"http.req.id\":\"2439587d-eabc-49ba-a628-6bac98b738dc\",\"http.req.method\":\"GET\",\"http.req.path\":\"/product/OLJCESPC7Z\",\"message\":\"request error\"}"
+                },
+                {
+                  "timestamp": "2026-12-02T08:23:50.428Z",
+                  "level": "ERROR",
+                  "log": "{\"error\":\"could not retrieve products: rpc error: code = Unavailable desc = connection error: desc = \\\"transport: Error while dialing: dial tcp 10.43.21.81:3550: i/o timeout\\\"\",\"http.req.id\":\"bc7dfee0-2855-47cb-8ba9-28f4fc75425f\",\"http.req.method\":\"GET\",\"http.req.path\":\"/\",\"message\":\"request error\"}"
+                },
+                {
+                  "timestamp": "2026-12-02T08:24:20.865Z",
+                  "level": "ERROR",
+                  "log": "{\"error\":\"could not retrieve products: rpc error: code = Unavailable desc = connection error: desc = \\\"transport: Error while dialing: dial tcp 10.43.21.81:3550: i/o timeout\\\"\",\"http.req.id\":\"081d7f6b-73e8-46ec-841f-03111d5608a2\",\"http.req.method\":\"GET\",\"http.req.path\":\"/\",\"message\":\"request error\"}"
+                }
+              ],
+              "repetition": "The same dial timeout error repeats dozens of times between 08:23:19Z and 08:24:20Z."
+            }
+          },
+          {
+            "observation": "The productcatalog ReleaseBinding/config shows the workload configured with `replicas: 0`, and events record an immediate scale-down and pod deletion at `2026-12-02T08:22:59Z`.",
+            "component": "<comp:productcatalog>",
+            "time_range": {
+              "start": "2026-12-02T06:56:35Z",
+              "end": "2026-12-02T08:23:00Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-02T06:56:35Z",
+                  "level": "INFO",
+                  "log": "Primary workload Deployment is suspended (scaled to 0)"
+                },
+                {
+                  "timestamp": "2026-12-02T08:22:59Z",
+                  "level": "INFO",
+                  "log": "Scaled down replica set productcatalog-development-c87a293a-7d84dc4bcb from 1 to 0"
+                },
+                {
+                  "timestamp": "2026-12-02T08:22:59Z",
+                  "level": "INFO",
+                  "log": "Deleted pod: productcatalog-development-c87a293a-7d84dc4bcb-r5tkw"
+                },
+                {
+                  "timestamp": "2026-12-02T08:23:00Z",
+                  "level": "INFO",
+                  "log": "{\"phase\":\"Started\"} (DeploymentStarted)"
+                },
+                {
+                  "timestamp": "2026-12-02T08:23:00Z",
+                  "level": "INFO",
+                  "log": "{\"phase\":\"Succeeded\"} (DeploymentSucceeded)"
+                }
+              ],
+              "repetition": null
+            }
+          }
+        ]
+      }
+    ],
+    "timeline": [
+      {
+        "timestamp": "2026-12-02T06:56:35Z",
+        "component": "<comp:productcatalog>",
+        "event": "`ReleaseBinding` showed `Primary workload Deployment is suspended (scaled to 0)` (binding state: `replicas: 0`)."
+      },
+      {
+        "timestamp": "2026-12-02T08:22:59Z",
+        "component": "<comp:productcatalog>",
+        "event": "`productcatalog` Deployment replica set was scaled from 1 to 0 and pod deleted (`Scaled down replica set ... from 1 to 0`)."
+      },
+      {
+        "timestamp": "2026-12-02T08:23:00Z",
+        "component": null,
+        "event": "Alert `frontend-rpc-unavailable` triggered at `2026-12-02T08:23:00Z` (log rule)."
+      },
+      {
+        "timestamp": "2026-12-02T08:23:19Z",
+        "component": "<comp:frontend>",
+        "event": "Frontend began logging repeated `rpc error: code = Unavailable` with `dial tcp 10.43.21.81:3550: i/o timeout`."
+      }
+    ],
+    "excluded_causes": [
+      {
+        "description": "DNS resolution failure for productcatalog service",
+        "rationale": "Frontend logs show direct `dial tcp 10.43.21.81:3550` timeouts (an IP address was used), indicating DNS resolution was not the failure mode."
+      },
+      {
+        "description": "Network-wide cluster partition",
+        "rationale": "Errors are specific to productcatalog's gRPC port (3550) and events show productcatalog pods were deleted/absent; no evidence of similar dial timeouts to other component IPs was found in frontend logs for the same interval."
+      },
+      {
+        "description": "Managed Resource (DB/queue) outage affecting productcatalog",
+        "rationale": "productcatalog has no declared resource dependencies in its ReleaseBinding; tooling shows `No resource dependencies to resolve`."
+      }
+    ],
+    "recommendations": {
+      "recommended_actions": [
+        {
+          "description": "Ensure the development ReleaseBinding for the productcatalog component does not scale to zero: set the binding's componentTypeEnvironmentConfigs replicas to a non-zero value so the service remains runnable in <env:development>.",
+          "rationale": "get_release_binding for `productcatalog-development` shows `componentTypeEnvironmentConfigs.replicas: 0` and a ResourcesReady condition with reason `ReadyWithSuspendedResources` (primary workload suspended). The frontend observed dial timeouts to productcatalog's gRPC port while productcatalog had no pods, so restoring a non-zero replica count will remove the origin of the `Unavailable` errors.",
+          "status": "revised",
+          "change": {
+            "target_kind": "ReleaseBinding",
+            "release_binding": "productcatalog-development",
+            "env": [],
+            "files": [],
+            "fields": [
+              {
+                "json_pointer": "/spec/componentTypeEnvironmentConfigs/replicas",
+                "value": 1
+              }
+            ]
+          }
+        },
+        {
+          "description": "If scale-to-zero is desired for cost reasons, add a wake-from-zero pattern or a readiness gating and consider setting a non-zero `minReplicas` for components that other services call synchronously (like productcatalog).",
+          "rationale": "Keeping productcatalog at zero replicas causes synchronous gRPC calls from frontend to fail immediately. A wake-from-zero or a non-zero minimum replica count prevents caller-facing failures while preserving cost-sensitive scaling policies.",
+          "status": "suggested",
+          "change": null
+        },
+        {
+          "description": "Add a dependency-resolved alert: create an alert that triggers when a ReleaseBinding's `ResourcesReady` reason indicates `ReadyWithSuspendedResources` or when `componentTypeEnvironmentConfigs.replicas` is `0` for components with public endpoints.",
+          "rationale": "An alert that detects suspended/zero-replica provider bindings would notify owners before consumers observe `Unavailable` errors, allowing proactive remediation.",
+          "status": "suggested",
+          "change": null
+        }
+      ],
+      "observability_recommendations": [
+        {
+          "description": "Add an alert monitoring `<comp:productcatalog>` endpoint availability (e.g., gRPC health or an HTTP probe) separate from consumer logs so service unavailability is detected at the provider.",
+          "rationale": "Provider-side health checks detect outages earlier and point to the origin rather than the downstream symptom."
+        },
+        {
+          "description": "Instrument the ReleaseBinding rollout/scale changes into a dashboard and add a short-lived event alert for scale-to-zero actions in development.",
+          "rationale": "The events showed the scale action at 08:22:59Z; surfacing this as telemetry will reduce time-to-detect for owner on-call."
+        }
+      ]
+    }
+  },
+  "investigation_path": [
+    {
+      "action": "Queried <comp:frontend> logs around 2026-12-02T08:23:00Z for `rpc error: code = Unavailable`.",
+      "outcome": "Found many ERROR lines showing `rpc error: code = Unavailable` with `dial tcp 10.43.21.81:3550: i/o timeout` starting at `2026-12-02T08:23:19.964Z`.",
+      "rationale": "Begin with the alerting component's logs to capture the symptom and dial target IP/port."
+    },
+    {
+      "action": "Identified the deployed release and binding for <comp:frontend> in `<env:development>` using list_release_bindings and get_component_release.",
+      "outcome": "Confirmed frontend depends on `<comp:productcatalog>` (gRPC endpoint) among other services; dependency endpoint port is `3550`.",
+      "rationale": "To trace the origin, read declared dependencies from the frontend's ComponentRelease."
+    },
+    {
+      "action": "Queried release bindings and events for `<comp:productcatalog>` and inspected its ReleaseBinding.",
+      "outcome": "ReleaseBinding shows `componentTypeEnvironmentConfigs.replicas: 0` and events record a scale-down and pod deletion at `2026-12-02T08:22:59Z` (immediately before the alert); no resource dependencies were declared.",
+      "rationale": "A scaled-to-zero provider explains connection timeouts from frontend; confirm provider runtime state and transition times to attribute cause."
+    },
+    {
+      "action": "Cross-checked for other upstream issues and resource dependencies.",
+      "outcome": "No managed Resources declared for productcatalog; frontend errors specifically target productcatalog IP/port. Other possible causes (DNS, network partition, resource outage) were not supported by telemetry.",
+      "rationale": "Follow dependency chain and rule out other causes with evidence before concluding root cause."
+    }
+  ]
+}

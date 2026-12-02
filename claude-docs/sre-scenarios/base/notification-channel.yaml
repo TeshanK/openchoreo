@@ -1,0 +1,15 @@
+# Setup-free notification channel: a webhook with no secrets.
+# Alert rules must name a channel, but the RCA trigger does not depend on delivery
+# (internal/observer/service/alerts.go triggerBackgroundTasks), so the URL points
+# at a closed port and delivery just fails fast in the observer logs.
+apiVersion: openchoreo.dev/v1alpha1
+kind: ObservabilityAlertsNotificationChannel
+metadata:
+  name: sre-scenarios-webhook
+  namespace: default
+spec:
+  environment: development
+  isEnvDefault: true
+  type: webhook
+  webhookConfig:
+    url: http://127.0.0.1:9/sre-scenarios

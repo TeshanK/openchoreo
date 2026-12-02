@@ -1,0 +1,147 @@
+# gcp-microservices-demo Components with every scenario's alert rule attached.
+# The rules are disabled in bindings-clean.yaml; each scenario enables only its own.
+apiVersion: openchoreo.dev/v1alpha1
+kind: Component
+metadata:
+  name: frontend
+  namespace: default
+spec:
+  owner:
+    projectName: gcp-microservice-demo
+  componentType:
+    kind: ClusterComponentType
+    name: deployment/web-application
+  autoDeploy: true
+  traits:
+    # Scenarios 01, 04, 07, 08, 09: an upstream gRPC call fails
+    - name: observability-alert-rule
+      kind: ClusterTrait
+      instanceName: frontend-rpc-unavailable
+      parameters:
+        description: "Frontend logs show gRPC calls failing with code = Unavailable"
+        severity: critical
+        source:
+          type: log
+          query: "rpc error: code = Unavailable"
+        condition:
+          window: 5m
+          interval: 1m
+          operator: gt
+          threshold: 5
+    # Scenario 06: the cart cannot be read
+    - name: observability-alert-rule
+      kind: ClusterTrait
+      instanceName: frontend-cart-unavailable
+      parameters:
+        description: "Frontend logs show the shopping cart could not be retrieved"
+        severity: critical
+        source:
+          type: log
+          query: "could not retrieve cart"
+        condition:
+          window: 5m
+          interval: 1m
+          operator: gt
+          threshold: 5
+    # Scenario 10 (negative control): a threshold that fires on normal load
+    - name: observability-alert-rule
+      kind: ClusterTrait
+      instanceName: frontend-cpu-noise
+      parameters:
+        description: "Frontend CPU usage is above 1%"
+        severity: warning
+        source:
+          type: metric
+          metric: cpu_usage
+        condition:
+          window: 5m
+          interval: 1m
+          operator: gt
+          threshold: 1
+---
+apiVersion: openchoreo.dev/v1alpha1
+kind: Component
+metadata:
+  name: recommendation
+  namespace: default
+spec:
+  owner:
+    projectName: gcp-microservice-demo
+  componentType:
+    kind: ClusterComponentType
+    name: deployment/service
+  autoDeploy: true
+  traits:
+    # Scenario 02
+    - name: observability-alert-rule
+      kind: ClusterTrait
+      instanceName: recommendation-high-cpu
+      parameters:
+        description: "Recommendation CPU usage is above 50% of its limit for 2 minutes"
+        severity: critical
+        source:
+          type: metric
+          metric: cpu_usage
+        condition:
+          window: 2m
+          interval: 1m
+          operator: gt
+          threshold: 50
+---
+apiVersion: openchoreo.dev/v1alpha1
+kind: Component
+metadata:
+  name: cart
+  namespace: default
+spec:
+  owner:
+    projectName: gcp-microservice-demo
+  componentType:
+    kind: ClusterComponentType
+    name: deployment/service
+  autoDeploy: true
+  traits:
+    # Scenario 03
+    - name: observability-alert-rule
+      kind: ClusterTrait
+      instanceName: cart-high-memory
+      parameters:
+        description: "Cart memory usage is above 50% of its limit for 2 minutes"
+        severity: critical
+        source:
+          type: metric
+          metric: memory_usage
+        condition:
+          window: 2m
+          interval: 1m
+          operator: gt
+          threshold: 50
+---
+apiVersion: openchoreo.dev/v1alpha1
+kind: Component
+metadata:
+  name: checkout
+  namespace: default
+spec:
+  owner:
+    projectName: gcp-microservice-demo
+  componentType:
+    kind: ClusterComponentType
+    name: deployment/service
+  autoDeploy: true
+  traits:
+    # Scenario 05
+    - name: observability-alert-rule
+      kind: ClusterTrait
+      instanceName: checkout-order-confirmation-failed
+      parameters:
+        description: "Checkout logs show order confirmation emails failing to send"
+        severity: critical
+        source:
+          type: log
+          query: "failed to send order confirmation"
+        condition:
+          window: 5m
+          interval: 1m
+          operator: gt
+          threshold: 3
