@@ -2,7 +2,7 @@
 
 How to build every OpenChoreo component from this checkout, run the control, data, workflow and observability planes in one local k3d cluster, and test a change.
 
-Verified on 2026-11-30 on WSL2 (Ubuntu 26.04, 8 cores, 7.7 GB RAM given to WSL, Docker from Rancher Desktop), at commit `d9652ddfa`.
+Verified on 2026-11-30 on WSL2 (Ubuntu 26.04, 8 cores, 7.7 GB RAM given to WSL, Docker from Rancher Desktop), at commit `d9652ddfa`. Re-run on 2026-12-02 at commit `eb264559f`, after the k3s image moved to `v1.37.2-k3s1` (#5703). That run needed the fixes in steps 2.3, 2.6 and 2.7.
 
 ## How it works
 
@@ -12,7 +12,7 @@ Verified on 2026-11-30 on WSL2 (Ubuntu 26.04, 8 cores, 7.7 GB RAM given to WSL, 
 
 Components built from source by `make k3d.build` (`K3D_BUILD_COMPONENTS` in `make/k3d.mk`): `controller`, `openchoreo-api`, `observer`, `cluster-gateway`, `cluster-agent`, `remote-agent`, `remote-agent-router`.
 
-Still pulled as published `latest-dev` images: `event-forwarder`, `openchoreo-ui` (portal), the observability module images, and the AI agents. To build an agent, see `claude-docs/sre-agent-build-and-test.md`.
+Still pulled as published `latest-dev` images: `event-forwarder`, `openchoreo-ui` (portal), the observability module images, and the AI agents. To build and enable the SRE agent, see [sre-agent-openai.md](sre-agent-openai.md).
 
 ## 1. One-time machine setup
 
@@ -25,7 +25,7 @@ Still pulled as published `latest-dev` images: `event-forwarder`, `openchoreo-ui
 | inotify limit | see below |
 | Argo Helm repo (needed by the workflow-plane chart) | `helm repo add argo https://argoproj.github.io/argo-helm` |
 
-**Raise the inotify limit, and persist it.** The default `fs.inotify.max_user_instances=128` runs out once all planes are up. The k3d node alone used about 119. The symptom is `prometheus-operator` failing its liveness probe with no logs, which then crash-loops `metrics-adapter-prometheus`, `opencost` and `opentelemetry-collector`. Its 40m CPU limit causes the same symptom; see step 2.7.
+**Raise the inotify limit, and persist it.** The default `fs.inotify.max_user_instances=128` runs out once all planes are up. The k3d node alone used about 119. The symptom is `prometheus-operator` failing its liveness probe with no logs, which then crash-loops `metrics-adapter-prometheus`, `opencost` and `opentelemetry-collector`. Its chart's CPU and memory limits cause the same symptom; see step 2.6.
 
 ```bash
 sudo sysctl -w fs.inotify.max_user_instances=512
@@ -50,9 +50,14 @@ docker exec k3d-openchoreo-server-0 sh -c "cat /proc/sys/kernel/random/uuid | tr
 # 2.2 Build all components from source (~2 min)
 make k3d.build
 
-# 2.3 Preload every third-party image from the host.
+# 2.3 Chart dependencies for the local charts. Do this BEFORE the preload: the preload
+#     renders the local charts, and without argo-workflows in charts/ it skips the
+#     workflow plane, leaving argo-server and argo-workflow-controller in ImagePullBackOff.
+for c in install/helm/openchoreo-*; do helm dependency build $c; done
+
+# 2.4 Preload every third-party image from the host.
 #     In-cluster pulls from Docker Hub time out here (local-path provisioner's busybox,
-#     ESO), while host pulls are fast. This pulled 49 images.
+#     ESO), while host pulls are fast. This pulled 46 to 49 images.
 M=0.0.0-latest-dev
 ./install/k3d/preload-images.sh --cluster openchoreo --local-charts --prerequisites \
   --cert-manager-version v1.19.4 --eso-version 2.0.1 --kgateway-version v2.3.11 \
@@ -65,26 +70,49 @@ M=0.0.0-latest-dev
   --metrics-prometheus-version $M --events-otel-version $M --finops-opencost-version $M \
   --parallel 4
 
-# 2.4 Import the local builds AFTER the preload. The preload also pulls the published
+# 2.5 Import the local builds AFTER the preload. The preload also pulls the published
 #     OpenChoreo latest-dev images and would otherwise replace your builds.
 make k3d.load
 
-# 2.5 Chart dependencies for the local charts (the installer doesn't fetch them)
-for c in install/helm/openchoreo-*; do helm dependency build $c; done
+# 2.6 Install all four planes from the local charts, with a patched copy of the installer.
+#     The copy changes three things (the repo's script stays as it is):
+#     - Skips the Gateway API CRD apply. Since k3s v1.37.2, k3s installs Gateway API CRDs
+#       (v1.6.3) itself through its bundled gateway-api-crd HelmChart. The installer's
+#       v1.5.1 `kubectl apply --server-side` conflicts with them ("Apply failed with 2
+#       conflicts: conflicts with "helm"") and the script exits. The k3s CRDs are newer
+#       and work.
+#     - Pins LOCAL_ROOT to this checkout, since the copy no longer sits inside it.
+#     - Raises prometheus-operator's limits at install time (see 2.7 for why). Otherwise
+#       the installer fails with "prometheus-operator did not create StatefulSet
+#       prometheus-openchoreo-observability within 60s".
+cp install/k3d/k3d-install.sh /tmp/k3d-install.sh
+sed -i \
+  -e "s|^LOCAL_ROOT=\"\"\$|LOCAL_ROOT=\"$PWD\"|" \
+  -e 's|^if \[\[ -f "\$_script" \]\]; then$|if false; then|' \
+  -e '/gateway-api\/releases\/download/d' \
+  -e 's|^    \$KUBECTL apply --server-side \\$|    : \\|' \
+  -e 's|--version "\$METRICS_PROMETHEUS_VERSION"$|& \\\n        --set kube-prometheus-stack.prometheusOperator.resources.limits.cpu=2 \\\n        --set kube-prometheus-stack.prometheusOperator.resources.requests.cpu=50m \\\n        --set kube-prometheus-stack.prometheusOperator.resources.limits.memory=256Mi|' \
+  /tmp/k3d-install.sh
+diff install/k3d/k3d-install.sh /tmp/k3d-install.sh   # expect exactly these 4 hunks
+OPENCHOREO_HELM_REPO=$PWD/install/helm bash /tmp/k3d-install.sh --with-build --with-observability
 
-# 2.6 Install all four planes from the local charts
-OPENCHOREO_HELM_REPO=$PWD/install/helm ./install/k3d/k3d-install.sh --with-build --with-observability
-
-# 2.7 Give prometheus-operator enough CPU to start. Its chart default limit (40m) gets it
-#     throttled in ~95% of CPU periods at startup, so it never starts listening before
-#     its liveness probe kills it at 30s, and it crash-loops. Retry if the OCI fetch fails.
-helm upgrade observability-metrics-prometheus \
-  oci://cr.openchoreo.dev/openchoreo/helm-charts/observability-metrics-prometheus \
-  --version 0.0.0-latest-dev -n openchoreo-observability-plane --reuse-values \
-  --set kube-prometheus-stack.prometheusOperator.resources.limits.cpu=500m \
-  --set kube-prometheus-stack.prometheusOperator.resources.requests.cpu=50m
+# 2.7 Check prometheus-operator stays up. The chart's defaults (40m CPU, 60Mi memory,
+#     GOGC=30) don't let it start: it spends ~20 s before it listens and its liveness
+#     probe kills it, so it crash-loops. On 2026-11-30 a 500m CPU limit was enough. On
+#     2026-12-02 it still crash-looped with 500m and with 2 CPUs while using only 31Mi,
+#     and raising the memory limit to 256Mi fixed it (it then used 48Mi and 6m CPU).
+#     If 2.6 ran the unpatched installer, apply the same values by hand (retry if the
+#     OCI fetch fails):
+#       helm upgrade observability-metrics-prometheus \
+#         oci://cr.openchoreo.dev/openchoreo/helm-charts/observability-metrics-prometheus \
+#         --version 0.0.0-latest-dev -n openchoreo-observability-plane --reuse-values \
+#         --set kube-prometheus-stack.prometheusOperator.resources.limits.cpu=2 \
+#         --set kube-prometheus-stack.prometheusOperator.resources.requests.cpu=50m \
+#         --set kube-prometheus-stack.prometheusOperator.resources.limits.memory=256Mi
 kubectl rollout status deploy/prometheus-operator -n openchoreo-observability-plane --timeout=180s
 ```
+
+What the 2026-12-02 run actually tested: the Gateway API skip and the `LOCAL_ROOT` pin, in a hand-edited copy of the script. The `sed` above was checked to produce exactly that copy plus the metrics flags, and `bash -n` passes. The prometheus-operator values were applied with `helm upgrade` after the install, not by the installer. The new order of 2.3 before 2.4 hasn't been run yet. That run preloaded first and fixed Argo by hand.
 
 Version numbers come from the top of `install/k3d/k3d-install.sh`. Update them from there if they change.
 
@@ -94,15 +122,17 @@ Add `--without-portal` to the installer to skip Backstage and save memory.
 
 `k3d-install.sh` is **not** safe to re-run once the control plane is installed. The re-run fails with `UPGRADE FAILED: conflict ... cluster-gateway-ca ConfigMap ... .data.ca.crt`, because the script fills that ConfigMap with `kubectl apply` after the install and Helm 4's server-side apply then conflicts with it. The release is marked `failed`, but the running resources are fine.
 
-Before the control plane installs, re-running is safe. After it, run only the steps still missing by hand. Copy them from the script's functions (`install_data_plane`, `install_workflow_plane`, `install_observability_plane`). Failures seen and their fixes:
+Before the control plane installs, re-running is safe (the cluster step is skipped if it exists). After it, run only the steps still missing by hand. Copy them from the script's functions (`install_data_plane`, `install_workflow_plane`, `install_observability_plane`). Failures seen and their fixes:
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `Error: no repository definition for https://argoproj.github.io/argo-helm` | Argo repo not added | `helm repo add argo …`, then step 2.5 |
-| ESO or ThunderID `context deadline exceeded`, or PVCs stuck `Pending` (`create process timeout`) | in-cluster image pulls time out | step 2.3 (preload) |
+| `Error: no repository definition for https://argoproj.github.io/argo-helm` | Argo repo not added | `helm repo add argo …`, then step 2.3 |
+| ESO or ThunderID `context deadline exceeded`, or PVCs stuck `Pending` (`create process timeout`) | in-cluster image pulls time out | step 2.4 (preload) |
 | ThunderID pod `Pending`: `persistentvolumeclaim "thunder-certs-pvc" not found` | leftover PVCs from a failed install were deleted after the retry created new ones | `helm uninstall thunder -n thunder; kubectl delete ns thunder`, then re-run |
 | `failed to perform "FetchReference" ... cr.openchoreo.dev ... exit status 1`, with a `WSL ... UtilAcceptVsock` line | Docker `credsStore: wincred.exe` (Rancher Desktop) fails intermittently when Helm calls it through WSL | retry. Pre-pull the charts with a retry loop, then install from the `.tgz` (see below) |
-| `prometheus-operator` killed by its liveness probe with no log output, and the metrics pods crash-looping | either the inotify limit (128) or its 40m CPU limit. Both look the same. | check `sysctl fs.inotify.max_user_instances` first (section 1). If it's 512 and the operator still fails, it's CPU: step 2.7. Then `kubectl delete pod` any crash-looping metrics pods. |
+| `Apply failed with 2 conflicts: conflicts with "helm"` (`bundle-version`, `.spec.versions`) right after `Installing Gateway API CRDs` | k3s v1.37+ ships its own Gateway API CRDs (`kubectl get helmchart -n kube-system gateway-api-crd`) | use the patched installer from step 2.6. Nothing is installed yet, so just re-run it. |
+| `prometheus-operator` killed by its liveness probe, and the metrics pods crash-looping. Or the installer fails with `prometheus-operator did not create StatefulSet prometheus-openchoreo-observability within 60s` | the inotify limit (128), or the operator's CPU/memory limits. They look the same. | check `sysctl fs.inotify.max_user_instances` first (section 1). If it's 512, raise the limits as in step 2.7. `kubectl top pod -n openchoreo-observability-plane` shows which limit it's hitting. Then `kubectl delete pod` any crash-looping metrics pods (`metrics-adapter-prometheus`, `opentelemetry-collector`). |
+| `argo-server` and `argo-workflow-controller` in `ImagePullBackOff` (`quay.io/argoproj/...`) | the preload ran before `helm dependency build`, so it skipped the workflow plane (its log says `missing in charts/ directory: argo-workflows`) | pull both images on the host (retry for the wincred error), `k3d image import <images> -c openchoreo`, then delete the two pods. Get the image tags from `kubectl get pods -n openchoreo-workflow-plane -o yaml`. |
 
 Pre-pull the observability module charts with retries:
 
@@ -117,7 +147,9 @@ for c in cr.openchoreo.dev/openchoreo/helm-charts/observability-logs-opensearch 
 done
 ```
 
-Then run the `helm upgrade --install` commands from `install_observability_plane` against these `.tgz` files, dropping `--version`. Then do the "Registering the observability plane" `kubectl apply` and the two `kubectl patch` commands that link the data and workflow planes. The CA secret is named `cluster-agent-tls` in each plane namespace.
+Then run the `helm upgrade --install` commands from `install_observability_plane` against these `.tgz` files, dropping `--version`. Add the prometheus-operator `--set` flags from step 2.7 to the metrics install, or its StatefulSet wait will time out. Then do the "Registering the observability plane" `kubectl apply` and the two `kubectl patch` commands that link the data and workflow planes. The CA secret is named `cluster-agent-tls` in each plane namespace. If you plan to run the SRE agent, you can add `rcaAgentURL: http://rca-agent.openchoreo.localhost:11080` to that `ClusterObservabilityPlane` spec now (see [sre-agent-openai.md](sre-agent-openai.md)).
+
+On 2026-12-02 this happened at the traces module. Finishing by hand took about 5 minutes. The observability plane's agent showed `1 agent connected` about 30 s after the `ClusterObservabilityPlane` was applied.
 
 ## 3. Check it's running your code
 
