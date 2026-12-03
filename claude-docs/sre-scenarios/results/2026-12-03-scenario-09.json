@@ -1,0 +1,229 @@
+{
+  "alert_context": {
+    "alert_id": "sre-scenario-09-retry-1796272186",
+    "alert_name": "frontend-rpc-unavailable",
+    "alert_description": "Front-end logs show gRPC calls failing with code = Unavailable",
+    "severity": "critical",
+    "triggered_at": "2026-12-03T04:12:59Z",
+    "trigger_value": 1194.0,
+    "source_type": "log",
+    "source_query": "rpc error: code = Unavailable",
+    "source_metric": null,
+    "condition": {
+      "window": "5m",
+      "interval": "1m",
+      "operator": "gt",
+      "threshold": 5.0
+    },
+    "component": "<comp:frontend>",
+    "release_line": null,
+    "project": "<proj:gcp-microservice-demo>",
+    "environment": "<env:development>"
+  },
+  "summary": "A rollout/replica change on <comp:currency> caused intermittent gRPC `connection refused` to port 7000, which made <comp:frontend> record `rpc error: code = Unavailable` and triggered the alert.",
+  "result": {
+    "type": "root_cause_identified",
+    "root_causes": [
+      {
+        "summary": "Transient unavailability of the currency gRPC service (`<comp:currency>`) during/after a rollout caused frontend RPCs to fail with `Unavailable` (`connection refused` to port `7000`).",
+        "confidence": "high",
+        "analysis": "Frontend error lines show `dial tcp 10.43.170.255:7000: connect: connection refused` while the frontend called its declared dependency `<comp:currency>` on port `7000`. `query_component_events` shows `<comp:currency>` underwent rollouts (pod replacements) with deployments starting at `2026-12-03T04:06:30Z` and `2026-12-03T04:10:07Z` and succeeding by `2026-12-03T04:10:18Z`. Currency logs show the gRPC server started at `2026-12-03T04:10:14Z` and later handled requests, supporting the conclusion that the currency component experienced churn causing intermittent connection refusals that the frontend observed as `Unavailable`.",
+        "supporting_findings": [
+          {
+            "observation": "Many frontend log lines show gRPC `Unavailable` with `connection refused` to `10.43.170.255:7000` while trying to retrieve currencies.",
+            "component": "<comp:frontend>",
+            "time_range": {
+              "start": "2026-12-03T04:07:59Z",
+              "end": "2026-12-03T04:12:59Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-03T04:11:41.063Z",
+                  "level": "ERROR",
+                  "log": "{\"error\":\"could not retrieve currencies: rpc error: code = Unavailable desc = connection error: desc = \\\"transport: Error while dialing: dial tcp 10.43.170.255:7000: connect: connection refused\\\"\",\"http.req.id\":\"4c74a6a6-db43-4ab7-afe0-f58b85dc8639\",\"http.req.method\":\"GET\",\"http.req.path\":\"/cart\",\"message\":\"request error\",\"session\":\"2aa2fb3a-60a1-4642-829f-e325d98946f4\",\"severity\":\"error\",\"timestamp\":\"2026-12-03T04:11:41.063676881Z\"}"
+                },
+                {
+                  "timestamp": "2026-12-03T04:11:31.618Z",
+                  "level": "ERROR",
+                  "log": "{\"error\":\"could not retrieve currencies: rpc error: code = Unavailable desc = connection error: desc = \\\"transport: Error while dialing: dial tcp 10.43.170.255:7000: connect: connection refused\\\"\",\"http.req.id\":\"f9abf318-dbea-4f5e-8399-a772bb757535\",\"http.req.method\":\"GET\",\"http.req.path\":\"/cart\",\"message\":\"request error\",\"session\":\"2aa2fb3a-60a1-4642-829f-e325d98946f4\",\"severity\":\"error\",\"timestamp\":\"2026-12-03T04:11:31.617887737Z\"}"
+                }
+              ],
+              "repetition": "This error repeated many times in the 5-minute alert window (dozens of events)."
+            }
+          },
+          {
+            "observation": "`<comp:currency>` deployment events show two rollouts (pod churn) with a successful rollout completing at `2026-12-03T04:10:18Z`.",
+            "component": "<comp:currency>",
+            "time_range": {
+              "start": "2026-12-03T04:06:30Z",
+              "end": "2026-12-03T04:10:18Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-03T04:06:30Z",
+                  "level": "INFO",
+                  "log": "Scaled up replica set currency-development-19510d33-6dbf75798d from 0 to 1"
+                },
+                {
+                  "timestamp": "2026-12-03T04:10:07Z",
+                  "level": "INFO",
+                  "log": "Scaled up replica set currency-development-19510d33-5dcbfcdff8 from 0 to 1"
+                },
+                {
+                  "timestamp": "2026-12-03T04:10:18Z",
+                  "level": "INFO",
+                  "log": "DeploymentSucceeded (rollout succeeded)"
+                }
+              ],
+              "repetition": null
+            }
+          },
+          {
+            "observation": "`<comp:currency>` process logs show gRPC server started on port `7000` at `2026-12-03T04:10:14Z` and many successful conversions afterward, indicating the service came up but had recent replacements.",
+            "component": "<comp:currency>",
+            "time_range": {
+              "start": "2026-12-03T04:09:00Z",
+              "end": "2026-12-03T04:13:30Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-03T04:10:14.423Z",
+                  "level": "INFO",
+                  "log": "{\"message\":\"Starting gRPC server on port 7000...\",\"hostname\":\"currency-development-19510d33-5dcbfcdff8-qlwgr\"}"
+                },
+                {
+                  "timestamp": "2026-12-03T04:11:41.829Z",
+                  "level": "INFO",
+                  "log": "{\"message\":\"conversion request successful\",\"hostname\":\"currency-development-19510d33-5dcbfcdff8-qlwgr\"}"
+                }
+              ],
+              "repetition": "Many `conversion request successful` lines indicating the service processed requests after startup."
+            }
+          }
+        ]
+      }
+    ],
+    "timeline": [
+      {
+        "timestamp": "2026-12-03T04:06:30Z",
+        "component": "<comp:currency>",
+        "event": "Deployment started / scaled up replica set `currency-development-19510d33-6dbf75798d` (new pod created)."
+      },
+      {
+        "timestamp": "2026-12-03T04:06:43Z",
+        "component": "<comp:currency>",
+        "event": "DeploymentSucceeded for the first rollout (initial pod rollout completed)."
+      },
+      {
+        "timestamp": "2026-12-03T04:10:07Z",
+        "component": "<comp:currency>",
+        "event": "Second rollout started / scaled up replica set `currency-development-19510d33-5dcbfcdff8` (pod replacement)."
+      },
+      {
+        "timestamp": "2026-12-03T04:10:14Z",
+        "component": "<comp:currency>",
+        "event": "`CurrencyService` gRPC server started on port `7000` in new pod."
+      },
+      {
+        "timestamp": "2026-12-03T04:10:18Z",
+        "component": "<comp:currency>",
+        "event": "DeploymentSucceeded for second rollout; `ReleaseBinding` reported `Ready` at `2026-12-03T04:10:18Z`."
+      },
+      {
+        "timestamp": "2026-12-03T04:11:12Z",
+        "component": "<comp:frontend>",
+        "event": "Frontend logs begin showing repeated `rpc error: code = Unavailable` with `connection refused` to `10.43.170.255:7000` (numerous entries through `2026-12-03T04:11:41Z`)."
+      },
+      {
+        "timestamp": "2026-12-03T04:12:59Z",
+        "component": null,
+        "event": "Alert `frontend-rpc-unavailable` fired with `triggered_value=1194` (5m window)."
+      }
+    ],
+    "excluded_causes": [
+      {
+        "description": "Managed Resource failure affecting frontend",
+        "rationale": "`get_component_release` for `<comp:frontend>` shows no `dependencies.resources` configured, so no managed Resource could be the origin; this was ruled out by inspecting the component release (`frontend-647c47fd97`)."
+      },
+      {
+        "description": "Frontend configuration missing or unresolved dependencies at bind time",
+        "rationale": "`get_release_binding` for `<comp:frontend>` shows `ConnectionsResolved: True` and `ResourcesReady: True` with `resolvedConnections` pointing at `currency.dp-default-gcp-microserv-development-4b8b4fdc.svc.cluster.local:7000` with lastTransitionTimes before the alert window, so frontend's binding state was not the cause at alert time."
+      },
+      {
+        "description": "A network-wide outage",
+        "rationale": "`<comp:currency>` logs show many `conversion request successful` entries during the same interval, demonstrating the service was reachable and processing requests from some clients \u2014 not a cluster-wide network failure."
+      }
+    ],
+    "recommendations": {
+      "recommended_actions": [
+        {
+          "description": "Ensure the provider keeps at least one ready replica during updates by increasing the replica count on the currency ReleaseBinding.",
+          "rationale": "The currency component experienced pod churn during the alert window; raising the minimum replicas for the `currency-development` ReleaseBinding reduces the chance of connection refused during rollouts by ensuring at least one pod remains available while others are replaced.",
+          "status": "revised",
+          "change": {
+            "target_kind": "ReleaseBinding",
+            "release_binding": "currency-development",
+            "env": [],
+            "files": [],
+            "fields": [
+              {
+                "json_pointer": "/spec/componentTypeEnvironmentConfigs/replicas",
+                "value": 2
+              }
+            ]
+          }
+        },
+        {
+          "description": "Confirm dependency wiring and client connection model used by `<comp:frontend>`: verify consumers resolve the provider by the service FQDN (the cluster Service) rather than relying on a cached pod IP and ensure env var wiring does not pin a single pod IP.",
+          "rationale": "Frontend logs showed dials to a pod IP (10.43.170.255:7000) while the binding resolves the provider to the cluster service DNS. If the frontend or any injected config pins a pod IP, a pod replacement will cause `connection refused`. Verify wiring so consumers always use the cluster service address.",
+          "status": "suggested",
+          "change": null
+        },
+        {
+          "description": "Add a short retry/backoff with jitter in `<comp:frontend>` for dependency calls (if not already present) and make the retry logic observable (metrics on retries and failures).",
+          "rationale": "Transient unavailability during legitimate rollouts should be handled with conservative retries to avoid triggering user-visible errors and large alert counts. Expose retry metrics so future incidents can be measured.",
+          "status": "suggested",
+          "change": null
+        }
+      ],
+      "observability_recommendations": [
+        {
+          "description": "Add an alert on high Deployment rollout frequency or `Deployment` rollouts in `development` for service components (e.g., when a rollout starts and `ResourcesReady` toggles) to correlate rollouts with consumer errors faster.",
+          "rationale": "Correlating consumer RPC errors with provider rollouts reduces time-to-detect the origin of transient `Unavailable` errors."
+        },
+        {
+          "description": "Add an inbound-request success/latency and `rpc`-error-rate dashboard for `<comp:currency>` (gRPC `unavailable` / connection errors) and a small alert when the provider's error rate increases concurrently with frontend RPC failures.",
+          "rationale": "Direct visibility into provider error and readiness signals helps determine whether failures are due to the provider process, networking, or client behaviour."
+        }
+      ]
+    }
+  },
+  "investigation_path": [
+    {
+      "action": "Queried `<comp:frontend>` logs for `rpc error: code = Unavailable` around the alert timestamp",
+      "outcome": "Found many `connection refused` errors dialing `10.43.170.255:7000` with message `could not retrieve currencies` between `2026-12-03T04:11:12Z` and `2026-12-03T04:11:41Z`. This shows frontend observed gRPC `Unavailable` while trying to reach the currency service.",
+      "rationale": "Start from the alert source to confirm symptom and exact error text"
+    },
+    {
+      "action": "Located the release bound to `<comp:frontend>` in `development` (used `list_release_bindings`) and inspected its `ComponentRelease`",
+      "outcome": "The deployed release `frontend-647c47fd97` declares a dependency on component `<comp:currency>` (endpoint `grpc`, port `7000`) \u2014 the frontend error text references currencies, matching the declared dependency.",
+      "rationale": "Confirm which dependency the frontend was calling"
+    },
+    {
+      "action": "Inspected `<comp:currency>` binding (runtime state) with `get_release_binding` and its events via `query_component_events`",
+      "outcome": "`currency-development` binding is `Ready`; there were two rollouts recorded in the alert window: rollout phases around `2026-12-03T04:06:30Z` and `2026-12-03T04:10:07Z` (succeeded at `2026-12-03T04:10:18Z`). This shows currency experienced recent pod churn/rollouts during the alert timeframe.",
+      "rationale": "Check whether the provider had lifecycle activity that could cause transient failures"
+    },
+    {
+      "action": "Checked `<comp:currency>` runtime logs around the same timeframe",
+      "outcome": "Currency logs show the gRPC server starting on port `7000` at `2026-12-03T04:10:14Z` and many `conversion request successful` entries after startup \u2014 confirming the service ran and handled requests, but there was recent pod replacement.",
+      "rationale": "Correlate service process availability with frontend failures"
+    }
+  ]
+}

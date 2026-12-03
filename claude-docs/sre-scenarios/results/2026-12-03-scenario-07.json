@@ -1,0 +1,235 @@
+{
+  "alert_context": {
+    "alert_id": "62037775-b7fe-494b-a031-547c62e62de2",
+    "alert_name": "frontend-rpc-unavailable",
+    "alert_description": "Frontend logs show gRPC calls failing with code = Unavailable",
+    "severity": "critical",
+    "triggered_at": "2026-12-03T03:16:45Z",
+    "trigger_value": 115.0,
+    "source_type": "log",
+    "source_query": "rpc error: code = Unavailable",
+    "source_metric": null,
+    "condition": {
+      "window": "5m0s",
+      "interval": "1m0s",
+      "operator": "gt",
+      "threshold": 5.0
+    },
+    "component": "<comp:frontend>",
+    "release_line": "main",
+    "project": "<proj:gcp-microservice-demo>",
+    "environment": "<env:development>"
+  },
+  "summary": "The alert was caused by `<comp:productcatalog>` being unavailable (crash/restart cycle) during a rollout, causing `<comp:frontend>` gRPC calls to fail with `Unavailable` (connection refused/timeouts).",
+  "result": {
+    "type": "root_cause_identified",
+    "root_causes": [
+      {
+        "summary": "Transient unavailability of `<comp:productcatalog>` (restart/BackOff during rollout) caused `<comp:frontend>` gRPC calls to fail with `Unavailable` (connection refused/timeouts).",
+        "confidence": "medium",
+        "analysis": "Frontend logs show repeated `rpc error: code = Unavailable` to `10.43.21.81:3550` starting at `2026-12-03T03:16:46Z`. At the same time `<comp:productcatalog>` experienced multiple pod start/stop cycles and `BackOff` events (restarts) through `03:20:13Z`. The productcatalog release binding shows an unusually low configured memory of `5Mi` which is evidence of a resource constraint or misconfiguration coinciding with the restart behavior. These facts connect the frontend symptom to productcatalog instability; however there is no explicit Kubernetes `OOMKilled` event in the available telemetry, so the exact cause of the container exits is not definitively documented by the logs/events (hence medium confidence).",
+        "supporting_findings": [
+          {
+            "observation": "Frontend observed repeated gRPC `Unavailable` errors with `connect: connection refused` to `10.43.21.81:3550` during the alert window.",
+            "component": "<comp:frontend>",
+            "time_range": {
+              "start": "2026-12-03T03:16:46Z",
+              "end": "2026-12-03T03:18:55Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-03T03:16:46.75Z",
+                  "level": "ERROR",
+                  "log": "{\"error\":\"could not retrieve product: rpc error: code = Unavailable desc = connection error: desc = \\\"transport: Error while dialing: dial tcp 10.43.21.81:3550: connect: connection refused\\\"\",\"http.req.id\":\"52f26bcb-1bcd-4e71-bcef-5ef43e3acf7c\",\"message\":\"request error\",\"timestamp\":\"2026-12-03T03:16:46.750223456Z\"}"
+                },
+                {
+                  "timestamp": "2026-12-03T03:17:08.182Z",
+                  "level": "ERROR",
+                  "log": "{\"error\":\"could not retrieve products: rpc error: code = Unavailable desc = connection error: desc = \\\"transport: Error while dialing: dial tcp 10.43.21.81:3550: i/o timeout\\\"\",\"http.req.id\":\"897e36b7-f797-43ef-8520-269ff5e32cff\",\"message\":\"request error\",\"timestamp\":\"2026-12-03T03:17:08.182775553Z\"}"
+                }
+              ],
+              "repetition": "This error repeated many times between `2026-12-03T03:16:46Z` and `2026-12-03T03:18:55Z` (the alert counted 115 occurrences)."
+            }
+          },
+          {
+            "observation": "Productcatalog pods repeatedly started the gRPC server and then were restarted (`BackOff`), indicating a crash/restart cycle during the same window.",
+            "component": "<comp:productcatalog>",
+            "time_range": {
+              "start": "2026-12-03T03:16:46Z",
+              "end": "2026-12-03T03:20:14Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-03T03:16:46.938Z",
+                  "level": "INFO",
+                  "log": "{\"message\":\"starting grpc server at :3550\",\"timestamp\":\"2026-12-03T03:16:46.938416067Z\"}"
+                },
+                {
+                  "timestamp": "2026-12-03T03:18:34.988Z",
+                  "level": "INFO",
+                  "log": "{\"message\":\"starting grpc server at :3550\",\"timestamp\":\"2026-12-03T03:18:34.988326324Z\"}"
+                },
+                {
+                  "timestamp": "2026-12-03T03:18:46.033Z",
+                  "level": "INFO",
+                  "log": "{\"message\":\"starting grpc server at :3550\",\"timestamp\":\"2026-12-03T03:18:45.983174112Z\"}"
+                }
+              ],
+              "repetition": "Multiple server start messages spaced minutes/seconds apart consistent with pod restarts; Kubernetes events show `BackOff` and `DeploymentFailed` between `03:18:36Z` and `03:20:14Z`."
+            }
+          },
+          {
+            "observation": "The `<comp:productcatalog>` release binding currently configures `memory` requests and limits as `5Mi`.",
+            "component": "<comp:productcatalog>",
+            "time_range": {
+              "start": "2026-12-02T06:42:16Z",
+              "end": "2026-12-03T03:20:13Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-03T03:20:13Z",
+                  "level": "INFO",
+                  "log": "ReleaseBinding `productcatalog-development` shows `componentTypeEnvironmentConfigs.resources.requests.memory = 5Mi` and `limits.memory = 5Mi` (from `get_release_binding` output)."
+                }
+              ],
+              "repetition": null
+            }
+          }
+        ]
+      }
+    ],
+    "timeline": [
+      {
+        "timestamp": "2026-12-03T03:16:44Z",
+        "component": null,
+        "event": "Deployment rollout started for `<comp:productcatalog>`; ReplicaSet scaled from 0 \u2192 1 (`ScalingReplicaSet`)."
+      },
+      {
+        "timestamp": "2026-12-03T03:16:45Z",
+        "component": "<comp:frontend>",
+        "event": "Alert `frontend-rpc-unavailable` triggered at `2026-12-03T03:16:45Z` (many `rpc error: code = Unavailable` lines observed starting `03:16:46Z`)."
+      },
+      {
+        "timestamp": "2026-12-03T03:18:32Z",
+        "component": "<comp:productcatalog>",
+        "event": "New ReplicaSet created and pod scheduled; subsequent `BackOff` and `Back-off restarting failed container` events observed starting `03:18:36Z` indicating repeated container restarts."
+      },
+      {
+        "timestamp": "2026-12-03T03:20:13Z",
+        "component": "<comp:productcatalog>",
+        "event": "ReleaseBinding `productcatalog-development` `ResourcesReady` / `Ready` transitioned to `True` at `2026-12-03T03:20:13Z` (deployment recovery observed)."
+      }
+    ],
+    "excluded_causes": [
+      {
+        "description": "Frontend wiring or configuration problem (consumer-side)",
+        "rationale": "The `<comp:frontend>` release binding shows `ConnectionsResolved: True` with resolved `productcatalog` endpoint prior to the alert (`lastTransitionTime`: `2026-12-02T06:56:13Z`), so the consumer's configuration/wiring was correct and the errors point to the provider being unavailable (`rpc: Unavailable`) rather than a misconfiguration in frontend."
+      },
+      {
+        "description": "Managed Resource failure (e.g., database) as the origin",
+        "rationale": "Neither `<comp:frontend>` nor `<comp:productcatalog>` declare managed Resources to resolve (bindings report `NoResourceDependencies`), and investigation of bindings showed `NoResourceDependencies` for these components."
+      },
+      {
+        "description": "Project-wide network outage",
+        "rationale": "Other services in the same project continued to resolve and logs specifically show `connection refused` to `10.43.21.81:3550` (single target). The failures are targeted at the productcatalog endpoint rather than broad connectivity loss."
+      }
+    ],
+    "recommendations": {
+      "recommended_actions": [
+        {
+          "description": "Increase memory requests and limits on ReleaseBinding `productcatalog-development`",
+          "rationale": "The binding currently sets memory requests and limits to `5Mi` (observed in `productcatalog-development`); the productcatalog pods entered a crash/restart (BackOff) cycle during the rollout. Raising the container memory prevents resource exhaustion that can cause process exits or instability.",
+          "status": "revised",
+          "change": {
+            "target_kind": "ReleaseBinding",
+            "release_binding": "productcatalog-development",
+            "env": [],
+            "files": [],
+            "fields": [
+              {
+                "json_pointer": "/spec/componentTypeEnvironmentConfigs/resources/requests/memory",
+                "value": "128Mi"
+              },
+              {
+                "json_pointer": "/spec/componentTypeEnvironmentConfigs/resources/limits/memory",
+                "value": "128Mi"
+              }
+            ]
+          }
+        },
+        {
+          "description": "Increase replicas on ReleaseBinding `productcatalog-development` to maintain availability during rollouts",
+          "rationale": "Events show the ReplicaSet scaled from 0 \u2192 1 during the observed rollout, producing a window with no available provider. Setting a higher replica count ensures at least one replica remains available during updates.",
+          "status": "revised",
+          "change": {
+            "target_kind": "ReleaseBinding",
+            "release_binding": "productcatalog-development",
+            "env": [],
+            "files": [],
+            "fields": [
+              {
+                "json_pointer": "/spec/componentTypeEnvironmentConfigs/replicas",
+                "value": 2
+              }
+            ]
+          }
+        },
+        {
+          "description": "Add or tighten readiness probe for `<comp:productcatalog>` (gRPC health/readiness) so the Service IP is not routable until the server is fully ready; tune initialDelay/period to cover startup.",
+          "rationale": null,
+          "status": "suggested",
+          "change": null
+        },
+        {
+          "description": "If this rollout was deliberate, add a rollout strategy that ensures at least one healthy replica remains during updates (e.g., `maxUnavailable: 0` with rolling update or increase replica count) to avoid full outages during deployments.",
+          "rationale": null,
+          "status": "suggested",
+          "change": null
+        }
+      ],
+      "observability_recommendations": [
+        {
+          "description": "Create an alert on `<comp:productcatalog>` `RestartCount` or `Pod BackOff` (or `ResourcesReady` false) in `<env:development>` to catch provider instability directly (so dependent service alerts can be triaged to the provider quickly).",
+          "rationale": "`frontend` logs show the symptom; alerting on the provider's pod restarts or `BackOff` will surface the origin sooner."
+        },
+        {
+          "description": "Record resource usage dashboards for `<comp:productcatalog>` (CPU/memory) and add a low-threshold alert for sustained memory usage above requests to detect resource pressure before it causes restarts.",
+          "rationale": "Telemetry would have shown resource pressure pre-failure; with current `5Mi` requests/limits, resource metrics would help confirm and tune appropriate requests/limits."
+        }
+      ]
+    }
+  },
+  "investigation_path": [
+    {
+      "action": "Queried `<comp:frontend>` logs for the alert phrase",
+      "outcome": "Found many `rpc error: code = Unavailable` lines from `2026-12-03T03:16:46.750Z` onward showing connection attempts to `10.43.21.81:3550` were refused or timed out",
+      "rationale": "Confirm the alert rule match and identify which upstream address was failing"
+    },
+    {
+      "action": "Located `<comp:frontend>` release binding in `development` (main line) and read its resolved connections",
+      "outcome": "Binding `<comp:frontend-development>` shows `ConnectionsResolved: True` and resolved `productcatalog` grpc endpoint at `productcatalog.dp-default-gcp-microserv-development-4b8b4fdc.svc.cluster.local:3550`",
+      "rationale": "Verify wiring and determine which component the frontend was calling"
+    },
+    {
+      "action": "Read `<comp:frontend>` ComponentRelease to list declared dependencies",
+      "outcome": "Frontend declares a `productcatalog` grpc dependency (envBinding `PRODUCT_CATALOG_SERVICE_ADDR`), confirming the target of failing RPCs",
+      "rationale": "Ensure the dependency is declared and in-scope for investigation"
+    },
+    {
+      "action": "Queried `<comp:productcatalog>` events, logs, and its release binding in the alert window",
+      "outcome": "Events show repeated pod rollouts and `BackOff` / `Back-off restarting failed container` messages between `2026-12-03T03:16:44Z` and `2026-12-03T03:20:14Z`. Logs show repeated `starting grpc server at :3550` messages at the same times (pod restarts). The release binding shows a memory `requests`/`limits` of `5Mi`.",
+      "rationale": "Investigate the upstream provider that frontend was failing to reach"
+    },
+    {
+      "action": "Checked for managed Resource dependencies for both components",
+      "outcome": "No managed Resources declared for `<comp:frontend>` or `<comp:productcatalog>` (ResourceDependencies: none).",
+      "rationale": "Rule out a managed Resource as the origin"
+    }
+  ]
+}

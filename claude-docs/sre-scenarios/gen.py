@@ -120,9 +120,10 @@ SCENARIOS = {
          binding("frontend", ["frontend-cart-unavailable"])],
     ),
     "07-productcatalog-oomkilled": (
-        "productcatalog memory request and limit cut to 10Mi, so it crash-loops OOMKilled.\n"
+        "productcatalog memory request and limit cut to 5Mi, so it crash-loops OOMKilled\n"
+        "(it idles at 8-9Mi, so 10Mi was not enough to break it).\n"
         "Alert: frontend-rpc-unavailable. Expected origin: productcatalog binding memory limit.",
-        [binding("productcatalog", componentTypeEnvironmentConfigs=resources(memory="10Mi")),
+        [binding("productcatalog", componentTypeEnvironmentConfigs=resources(memory="5Mi")),
          binding("frontend", ["frontend-rpc-unavailable"])],
     ),
     "08-currency-wrong-port": (

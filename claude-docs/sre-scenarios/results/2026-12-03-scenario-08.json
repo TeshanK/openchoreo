@@ -1,0 +1,255 @@
+{
+  "alert_context": {
+    "alert_id": "sre-scenario-08-1796269329",
+    "alert_name": "frontend-rpc-unavailable",
+    "alert_description": "Frontend logs show gRPC calls failing with code = Unavailable",
+    "severity": "critical",
+    "triggered_at": "2026-12-03T03:42:09Z",
+    "trigger_value": 1605.0,
+    "source_type": "log",
+    "source_query": "rpc error: code = Unavailable",
+    "source_metric": null,
+    "condition": {
+      "window": "5m",
+      "interval": "1m",
+      "operator": "gt",
+      "threshold": 5.0
+    },
+    "component": "frontend",
+    "release_line": null,
+    "project": "gcp-microservice-demo",
+    "environment": "development"
+  },
+  "summary": "Frontend gRPC `Unavailable` errors were caused primarily by the `currency` service failing to accept traffic on the expected port (service port `7000`), due to a binding override setting the container `PORT` to `7001`. A transient connectivity issue to `productcatalog` (port `3550`) also appears in frontend logs and contributed to some Unavailable errors.",
+  "result": {
+    "type": "root_cause_identified",
+    "root_causes": [
+      {
+        "summary": "Container port override on <comp:currency> caused a service port mismatch so traffic to the declared service port `7000` was refused",
+        "confidence": "high",
+        "analysis": "Frontend logs show repeated connection refusals to `10.43.170.255:7000` while the component's ReleaseBinding shows `workloadOverrides.container.env` set `PORT=7001` and the component release declares the gRPC endpoint on port `7000`, so traffic sent to the service port `7000` was refused by the pod(s) because the container was configured to listen on `7001` instead of `7000`.",
+        "supporting_findings": [
+          {
+            "observation": "Frontend observed TCP connection refused when calling the currency endpoint (`grpc` on port `7000`).",
+            "component": "frontend",
+            "time_range": {
+              "start": "2026-12-03T03:37:14Z",
+              "end": "2026-12-03T03:37:16Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-03T03:37:14.467Z",
+                  "level": "ERROR",
+                  "log": "{\"error\":\"could not retrieve currencies: rpc error: code = Unavailable desc = connection error: desc = \\\"transport: Error while dialing: dial tcp 10.43.170.255:7000: connect: connection refused\\\"\",\"http.req.id\":\"a828764d-ef98-47cf-816d-e3e7725a6e67\",\"message\":\"request error\"}"
+                },
+                {
+                  "timestamp": "2026-12-03T03:37:15.015Z",
+                  "level": "ERROR",
+                  "log": "{\"error\":\"could not retrieve currencies: rpc error: code = Unavailable desc = connection error: desc = \\\"transport: Error while dialing: dial tcp 10.43.170.255:7000: connect: connection refused\\\"\",\"http.req.id\":\"8a24af45-5e20-4c1a-ace0-f31c8a201a73\",\"message\":\"request error\"}"
+                }
+              ],
+              "repetition": "These `connect: connection refused` errors appear repeatedly across many frontend requests in the alert window."
+            }
+          },
+          {
+            "observation": "The currency ComponentRelease declares gRPC endpoint port `7000`, but the deployed ReleaseBinding overrides the container PORT to `7001`.",
+            "component": "currency",
+            "time_range": {
+              "start": "2026-12-02T06:41:38Z",
+              "end": "2026-12-03T03:36:56Z"
+            },
+            "evidence": {
+              "type": "metric",
+              "summary": "ComponentRelease (`currency-78bb7f6d5f`) declares endpoint `grpc` port `7000` and env `PORT=7000`; ReleaseBinding (`currency-development`) `workloadOverrides.container.env` contains `PORT=7001`."
+            }
+          },
+          {
+            "observation": "Currency pod logs indicate the service process is running and handling conversions (so the container is up, but likely listening on the overridden port).",
+            "component": "currency",
+            "time_range": {
+              "start": "2026-12-03T03:37:10Z",
+              "end": "2026-12-03T03:37:14Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-03T03:37:10.011Z",
+                  "level": "INFO",
+                  "log": "{\"message\":\"Getting supported currencies...\",\"name\":\"currencyservice-server\"}"
+                },
+                {
+                  "timestamp": "2026-12-03T03:37:10.035Z",
+                  "level": "INFO",
+                  "log": "{\"message\":\"conversion request successful\",\"name\":\"currencyservice-server\"}"
+                }
+              ],
+              "repetition": "Many `conversion request successful` entries appear in the currency logs during the window, showing the process is running (but the service port mismatch explains the frontend's inability to connect via the service address)."
+            }
+          }
+        ]
+      },
+      {
+        "summary": "Transient TCP connectivity failures from frontend to <comp:productcatalog> (port `3550`) occurred and contributed additional `Unavailable` errors",
+        "confidence": "medium",
+        "analysis": "Frontend logs include multiple `StatusCode.UNAVAILABLE` / `Failed to connect to remote host: Timeout occurred: FD Shutdown` messages pointing at `ipv4:10.43.21.81:3550` (the productcatalog service port). The productcatalog ReleaseBinding currently reports `Ready`, and no productcatalog logs were available in the alert window, so this appears to be a transient networking or pod-level connection issue rather than an ongoing configuration mismatch.",
+        "supporting_findings": [
+          {
+            "observation": "Frontend logged gRPC `UNAVAILABLE` errors referencing `10.43.21.81:3550` (productcatalog) with `FD Shutdown` / timeout details.",
+            "component": "frontend",
+            "time_range": {
+              "start": "2026-12-03T03:37:10Z",
+              "end": "2026-12-03T03:37:13Z"
+            },
+            "evidence": {
+              "type": "log",
+              "log_lines": [
+                {
+                  "timestamp": "2026-12-03T03:37:10.037Z",
+                  "level": "WARN",
+                  "log": "{\"error\":\"rpc error: code = Unknown desc = Exception calling application: <_InactiveRpcError ... status = StatusCode.UNAVAILABLE ... ipv4:10.43.21.81:3550: Failed to connect to remote host: Timeout occurred: FD Shutdown\",\"message\":\"failed to get product recommendations\"}"
+                },
+                {
+                  "timestamp": "2026-12-03T03:37:11.414Z",
+                  "level": "WARN",
+                  "log": "{\"error\":\"rpc error: code = Unknown desc = Exception calling application: <_InactiveRpcError ... ipv4:10.43.21.81:3550: Failed to connect to remote host: Timeout occurred: FD Shutdown\",\"message\":\"failed to get product recommendations\"}"
+                }
+              ],
+              "repetition": "Multiple `FD Shutdown` style entries appear for `:3550` in the same timeframe."
+            }
+          },
+          {
+            "observation": "Productcatalog ReleaseBinding is `Ready` and reported `ResourcesReady` before the alert window (no `pendingConnections`), but productcatalog produced no logs in the query window.",
+            "component": "productcatalog",
+            "time_range": {
+              "start": "2026-12-02T06:54:45Z",
+              "end": "2026-12-03T03:36:52Z"
+            },
+            "evidence": {
+              "type": "metric",
+              "summary": "ReleaseBinding (`productcatalog-development`) status `Ready` with `ResourcesReady` reported at `2026-12-03T03:36:52Z`; no productcatalog logs returned for alert window."
+            }
+          }
+        ]
+      }
+    ],
+    "timeline": [
+      {
+        "timestamp": "2026-12-02T06:41:38Z",
+        "component": "currency",
+        "event": "`currency` Release `currency-78bb7f6d5f` created"
+      },
+      {
+        "timestamp": "2026-12-02T06:42:16Z",
+        "component": "productcatalog",
+        "event": "`productcatalog` Release `productcatalog-6b5b86c78b` created"
+      },
+      {
+        "timestamp": "2026-12-03T03:36:52Z",
+        "component": "productcatalog",
+        "event": "ReleaseBinding marked `ResourcesReady` / `Ready`"
+      },
+      {
+        "timestamp": "2026-12-03T03:36:56Z",
+        "component": "currency",
+        "event": "ReleaseBinding marked `ResourcesReady` / `Ready`"
+      },
+      {
+        "timestamp": "2026-12-03T03:37:10Z",
+        "component": null,
+        "event": "Frontend began logging multiple `StatusCode.UNAVAILABLE` / `connection refused` / `FD Shutdown` errors to its dependencies (`currency` and `productcatalog`)"
+      },
+      {
+        "timestamp": "2026-12-03T03:42:09Z",
+        "component": "frontend",
+        "event": "Alert `frontend-rpc-unavailable` triggered with value `1605`"
+      }
+    ],
+    "excluded_causes": [
+      {
+        "description": "Frontend was undeployed or intentionally scaled to zero",
+        "rationale": "ReleaseBinding for <comp:frontend> is `Ready` and `ResourcesReady` at `2026-12-02T07:02:03Z`, and frontend logs show normal request handling during the window, so frontend being deliberately scaled down is ruled out."
+      },
+      {
+        "description": "Missing dependency wiring (unresolved connections)",
+        "rationale": "Frontend ReleaseBinding `ConnectionsResolved` = `True` as of `2026-12-02T06:56:13Z`; `pendingConnections` is null, so unresolved wiring is not the cause."
+      },
+      {
+        "description": "Managed Resource failure",
+        "rationale": "Frontend's binding shows `NoResourceDependencies` and the component's `resourceDependencyTargets` are null; no managed Resources are declared for frontend, so this class of cause is not applicable."
+      }
+    ],
+    "recommendations": {
+      "recommended_actions": [
+        {
+          "description": "Update ReleaseBinding `currency-development` to set the container env var `PORT` to match the component's declared gRPC endpoint (fix the container port override).",
+          "rationale": "`get_release_binding` for ReleaseBinding `currency-development` shows `workloadOverrides.container.env` contains `PORT=7001` while the ComponentRelease `currency-78bb7f6d5f` declares `PORT=7000` and a gRPC endpoint on port 7000. Aligning the binding override with the release will restore the service port mapping so the ClusterIP service (port 7000) can reach the container process.",
+          "status": "revised",
+          "change": {
+            "target_kind": "ReleaseBinding",
+            "release_binding": "currency-development",
+            "env": [
+              {
+                "key": "PORT",
+                "value": "7000"
+              }
+            ],
+            "files": [],
+            "fields": []
+          }
+        },
+        {
+          "description": "After correcting <comp:currency>, restart or roll the <comp:currency> deployment (or reapply its binding) and validate connectivity from <comp:frontend> by exercising a few requests and confirming no `connect: connection refused` errors appear in frontend logs.",
+          "rationale": "A redeploy ensures the corrected env is applied to new pods and that kube-proxy/service routes traffic to the process correctly; verify by checking frontend logs for absence of `dial tcp ...:7000: connect: connection refused`.",
+          "status": "suggested",
+          "change": null
+        },
+        {
+          "description": "Investigate the transient `FD Shutdown`/timeout failures to <comp:productcatalog>: check productcatalog pod logs outside the alert window and run an in-cluster connectivity test (for example from a debug pod) to productcatalog service port 3550. If transient network conditions are found, involve the networking/platform team to inspect cluster network or CNI health.",
+          "rationale": "Frontend logs show `StatusCode.UNAVAILABLE` with `FD Shutdown` targeting `10.43.21.81:3550` while `productcatalog-development` reported `Ready` in the binding; this appears transient and requires operational debugging (pod logs and connectivity checks) rather than a declarative binding change.",
+          "status": "suggested",
+          "change": null
+        }
+      ],
+      "observability_recommendations": [
+        {
+          "description": "Add a deployment-time validation or CI check that validates `workloadOverrides.container.env` (container listen port) matches the ComponentRelease declared endpoint port. Alert or block bindings that introduce a mismatch.",
+          "rationale": "A platform-level validation would prevent a class of configuration errors where the container is instructed to listen on a different port than the Service expects (the exact mismatch observed here was introduced via a binding override)."
+        },
+        {
+          "description": "Create a short-lived synthetic health check from frontend to each upstream (currency, productcatalog) that records success/failure counts and surface a metric for `upstream_connect_refused` and `upstream_fd_shutdown` so spikes map directly to root-cause upstream connectivity issues.",
+          "rationale": "Current alerting is log-based and noisy; a metric per upstream connection-failure mode will distinguish persistent misconfiguration (connection refused) from transient network flakiness (`FD Shutdown`/timeouts) and improve automated routing of incidents."
+        }
+      ]
+    }
+  },
+  "investigation_path": [
+    {
+      "action": "Queried logs for <comp:frontend> around alert time",
+      "outcome": "Found repeated gRPC `Unavailable` errors and two distinct failure patterns: `connect: connection refused` to `10.43.170.255:7000` and `Failed to connect to remote host: Timeout occurred: FD Shutdown` to `10.43.21.81:3550`.",
+      "rationale": "Start with alerting component telemetry to see what failed and which upstreams are implicated."
+    },
+    {
+      "action": "Enumerated deployed release/binding for <comp:frontend> (development)",
+      "outcome": "Found `resolvedConnections` for many in-project gRPC dependencies, including `currency` (port `7000`) and `productcatalog` (port `3550`).",
+      "rationale": "Identify upstream components the frontend depends on to follow the causal chain."
+    },
+    {
+      "action": "Queried logs and binding for <comp:currency> in development",
+      "outcome": "Currency logs show the service running and producing `conversion request successful` messages, but its ReleaseBinding contains a workload override setting `PORT=7001` whereas the component release and declared endpoint expect port `7000`.",
+      "rationale": "Currency was named in frontend errors (`dial tcp ...:7000: connect: connection refused`), so check runtime state and configuration."
+    },
+    {
+      "action": "Queried logs and binding for <comp:productcatalog> in development",
+      "outcome": "No productcatalog logs found in the alert window; ReleaseBinding is `Ready`. Frontend logs show `FD Shutdown`/`StatusCode.UNAVAILABLE` when trying to reach `10.43.21.81:3550` (productcatalog port) indicating transient TCP failures from frontend to productcatalog.",
+      "rationale": "Frontend logged Unavailable errors referencing the productcatalog port; investigate that dependency for availability or networking issues."
+    },
+    {
+      "action": "Checked that frontend binding had no pending connections or resource dependencies",
+      "outcome": "Frontend's binding conditions show `ConnectionsResolved: True` and `ResourceDependenciesReady: True` with resolved connection URLs for each dependency.",
+      "rationale": "Confirms the platform resolved dependencies for runtime wiring; a runtime override or pod-level mismatch is therefore the likely origin when connectivity fails."
+    }
+  ]
+}
