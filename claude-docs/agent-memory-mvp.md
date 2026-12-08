@@ -54,21 +54,20 @@ Tests: converter on a stored `root_cause_identified` report (and refused for the
 
 Tickets live in Linear, team **Agent-memory-oc** (`AGE`), as vertical slices with native "blocked by" links; the issues are the source of truth. All on branch `agent-memory-mvp` off `main`.
 
-**The tickets below still describe the ADR 0001 design.** Proposed changes for the catalog design, not yet made in Linear:
+This slice (phases 1–2), updated in Linear for ADR 0002 on 2026-12-08:
 
-| Ticket | Today | Proposed | Blocked by |
-|---|---|---|---|
-| [AGE-5](https://linear.app/agent-memory-oc/issue/AGE-5) | Per-run middleware | Unchanged | – |
-| [AGE-6](https://linear.app/agent-memory-oc/issue/AGE-6) | Tracer bullet: record Investigations as Signatures at run end, recall by structured keys | Tracer bullet: an applied report action records a Signature; `search_by_symptoms` recalls it by structured keys | AGE-5 |
-| [AGE-7](https://linear.app/agent-memory-oc/issue/AGE-7) | Semantic symptom search | Unchanged | AGE-6 |
-| [AGE-8](https://linear.app/agent-memory-oc/issue/AGE-8) | `propose_stale` tool | Unchanged | AGE-6 |
-| [AGE-9](https://linear.app/agent-memory-oc/issue/AGE-9) | `search_by_cause` with remediations | `search_by_cause` grouping a cause's Remediations with decision and result | AGE-7 |
-| [AGE-11](https://linear.app/agent-memory-oc/issue/AGE-11) | Record-time matching and merge Proposals | Outcome matching (structured + fuzzy + same-cause judge) and merge Proposals | AGE-9 |
-| [AGE-12](https://linear.app/agent-memory-oc/issue/AGE-12) | `memory_hints` and prompt rules | Same, with negative Hints (ruled out, didn't work) in the prompt | AGE-9 |
-| [AGE-13](https://linear.app/agent-memory-oc/issue/AGE-13) | Confirm and annotate an Occurrence (phase 4) | **Into this slice**: cause Outcomes (confirm / mark wrong with optional correction) endpoint with authz; "ruled out" list | AGE-11 |
-| [AGE-17](https://linear.app/agent-memory-oc/issue/AGE-17) | Correct and reject an Occurrence; ruled-out results | Merge into AGE-13; cancel | – |
-| [AGE-14](https://linear.app/agent-memory-oc/issue/AGE-14) | Remediation results and report action sync | Remediation result and notes endpoints (report action sync moves to AGE-6) | AGE-13 |
-| AGE-10, 15, 16, 18–21 | Read REST/MCP, portal, pgvector, Proposals, Backstage | Wording: Occurrence → Signature/Ref, feedback → Outcome | as today |
+| Ticket | Blocked by |
+|---|---|
+| [AGE-5](https://linear.app/agent-memory-oc/issue/AGE-5) Per-run middleware in the SRE agent (done) | – |
+| [AGE-6](https://linear.app/agent-memory-oc/issue/AGE-6) Tracer bullet: an applied report action records a Signature, recalled by structured keys | AGE-5 |
+| [AGE-7](https://linear.app/agent-memory-oc/issue/AGE-7) Semantic symptom search | AGE-6 |
+| [AGE-8](https://linear.app/agent-memory-oc/issue/AGE-8) `propose_stale` tool | AGE-6 |
+| [AGE-9](https://linear.app/agent-memory-oc/issue/AGE-9) `search_by_cause` with Remediations and their results | AGE-7 |
+| [AGE-11](https://linear.app/agent-memory-oc/issue/AGE-11) Outcome matching and merge Proposals | AGE-9 |
+| [AGE-12](https://linear.app/agent-memory-oc/issue/AGE-12) `memory_hints` and prompt rules, with negative Hints | AGE-9 |
+| [AGE-13](https://linear.app/agent-memory-oc/issue/AGE-13) Cause Outcomes: confirm or mark a cause wrong; ruled-out results | AGE-11 |
+
+Later phases: AGE-14 (Remediation results and notes), AGE-16 (pgvector + Helm), AGE-10 (read REST/MCP), AGE-18 (decide Proposals), AGE-15, AGE-19 (portal assistant), AGE-20, AGE-21 (Backstage). AGE-17 was merged into AGE-13.
 
 ## Open questions
 
