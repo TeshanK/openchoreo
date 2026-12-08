@@ -1,3 +1,7 @@
+---
+status: superseded by ADR-0002
+---
+
 # Memory stores Signatures with Occurrences; only engineers approve merges and staleness
 
 Incident memory stores one **Signature** per distinct pairing of symptom and root cause, not one record per Investigation. Each Investigation adds an **Occurrence** (Incident + RCA report). An Occurrence joins an existing Signature automatically only when the Origin is the same and an LLM judges the root cause to be the same. Similar symptoms alone never decide a match, so decoys (the same alert with a different Origin) stay separate. Anything that rewrites history is a **Proposal** an engineer must approve: merging two Signatures, or marking one Stale. Nothing is deleted for being old, and rejected causes stay searchable as "don't conclude this". We chose this so that "it happened twice last month" is answered by one record, and so an agent can never quietly merge different failures or hide a valid one.

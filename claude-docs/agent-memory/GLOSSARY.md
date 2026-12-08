@@ -1,6 +1,6 @@
 # Incident Memory
 
-Long-term memory of past failures for OpenChoreo agents, so an investigation can start from what was learned before. The SRE agent records into it; the SRE agent and the portal assistant read from it.
+A catalog of failures engineers have dealt with in OpenChoreo projects: what was seen, what caused it, what was done about it, and whether each of those was right. The SRE agent searches it during an Investigation; the portal assistant reads it for engineers. It is not a log of Investigations: the RCA report is that record.
 
 ## Language
 
@@ -9,43 +9,43 @@ The observer's record of one fired alert, with its own triggered/acknowledged/re
 _Avoid_: using "incident" for anything stored in memory
 
 **Investigation**:
-One SRE agent run on an Incident, ending in an RCA report.
+One SRE agent run, started by an Incident's alert or manually from the portal assistant, ending in an RCA report.
 _Avoid_: analysis, run (in prose)
 
 **Signature**:
-The unit of memory: one distinct pairing of a symptom and a root cause. A different symptom or a different cause is a different Signature, never forced into an existing one.
-_Avoid_: memory entry, past incident, known issue, pattern
+The unit of memory: one distinct combination of a symptom, a root cause and a Remediation (or none), with a Cause verdict and a Remediation result. It lists the RCA reports it came from, whether started by an alert or manually.
+_Avoid_: memory entry, catalog row, occurrence, past incident, known issue, pattern
 
 **Origin**:
-The component or Resource where a root cause lives, as opposed to the alerting component that only shows the symptom. Two Investigations share a Signature only when they have the same Origin and the same root cause.
+The component or Resource where a root cause lives, as opposed to the alerting component that only shows the symptom.
 _Avoid_: affected component, culprit
 
+**Remediation**:
+An action an engineer applied or dismissed after an Investigation, usually one the RCA report recommended.
+_Avoid_: fix, recommendation (when meaning the recorded action)
+
+**Outcome**:
+An engineer's decision on an RCA report: a Remediation applied, a Remediation dismissed, the root cause confirmed, or the root cause marked wrong. Every Outcome records or updates a Signature; nothing else does.
+_Avoid_: feedback, review (as the trigger for recording)
+
+**Cause verdict**:
+Whether engineers judged a Signature's root cause right for its symptom: unreviewed, correct or incorrect.
+_Avoid_: status, confirmed/rejected (as Signature states)
+
+**Remediation result**:
+Whether a Signature's Remediation worked: unknown, worked or didn't work. Only an engineer sets it, after the Remediation has had time to take effect.
+_Avoid_: fix result, outcome
+
+**Hint**:
+A Signature returned by memory search during an Investigation; a hypothesis to check, never evidence. A positive Hint points at a cause or Remediation to try; a negative Hint is a cause ruled out or a Remediation that didn't work.
+_Avoid_: past incident, match, evidence
+
 **Proposal**:
-A change to memory that an agent suggests and an engineer must approve before it affects search, such as merging Signatures or marking one stale. Never crosses projects.
+A change to memory that an agent suggests and an engineer must approve before it affects search: merging Signatures or marking one Stale. Never crosses projects.
 _Avoid_: suggestion, pending change
 
-**Occurrence**:
-One time a Signature happened: links one Incident and its Investigation's RCA report to the Signature.
-_Avoid_: duplicate, instance
-
-**Remediation**:
-An action taken or recommended for a Signature, with a result (worked / didn't work / unknown) that only an engineer sets.
-_Avoid_: fix, recommendation (when meaning the stored action)
-
-**Unreviewed**:
-The status of a Signature none of whose Occurrences an engineer has confirmed. Still returned by search, ranked below Confirmed.
-_Avoid_: auto, pending
-
-**Confirmed**:
-The status of a Signature with at least one Occurrence an engineer confirmed.
-_Avoid_: verified, approved
-
-**Rejected**:
-The status of a Signature whose cause engineers ruled out. Still returned by search, but only as a cause not to conclude without new evidence. Distinct from a Remediation that didn't work.
-_Avoid_: invalid, wrong, deleted
-
 **Stale**:
-The status of a Signature whose Origin or configuration no longer exists, set only by an approved Proposal. Left out of search; becomes current again when a new Occurrence attaches.
+A Signature whose Origin or configuration no longer exists, set only by an approved Proposal. Left out of search; becomes current again when a new Outcome attaches to it.
 _Avoid_: expired, outdated
 
 **Project scope**:

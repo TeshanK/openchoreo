@@ -1,6 +1,6 @@
 # Agent Memory Layer: Plan
 
-A shared memory module for OpenChoreo agents. The SRE agent is the first user: it records each completed Investigation and looks up similar past failures during new ones. The portal assistant is the second user: it answers "has this happened before?" and "how did we fix it last time?" through the SRE agent. Terms are defined in [agent-memory/GLOSSARY.md](agent-memory/GLOSSARY.md); the model is explained in [ADR 0001](agent-memory/docs/adr/0001-signatures-with-engineer-approved-lifecycle.md). Rewritten 2026-12-08 after a design review.
+A shared memory module for OpenChoreo agents. Memory is a catalog of failures engineers have dealt with: each **Signature** is one symptom + root cause + Remediation combination, with whether the cause was right and whether the Remediation worked. The SRE agent searches it during an Investigation; engineers' **Outcomes** on RCA reports fill it. The portal assistant answers "has this happened before?" and "how did we fix it last time?" through the SRE agent. Terms are defined in [agent-memory/GLOSSARY.md](agent-memory/GLOSSARY.md); the model is explained in [ADR 0002](agent-memory/docs/adr/0002-catalog-of-signatures-recorded-from-engineer-outcomes.md), which supersedes [ADR 0001](agent-memory/docs/adr/0001-signatures-with-engineer-approved-lifecycle.md). Rewritten 2026-12-08 for the catalog design.
 
 Evaluation is planned separately and is not part of this plan.
 
@@ -8,18 +8,19 @@ Evaluation is planned separately and is not part of this plan.
 
 | Topic | Decision |
 |---|---|
-| Unit of memory | A **Signature**: one distinct pairing of symptom and root cause, with a list of **Occurrences** (one per Investigation). Not one record per Investigation. |
-| Matching | An Occurrence joins a Signature only when the **Origin** is the same and an LLM judges the root cause the same. Similar symptoms alone never decide. Otherwise it starts a new Signature. |
-| What is recorded | Only `root_cause_identified` reports. `no_issue` and `insufficient_data` have no cause, so there is no Signature to record. |
-| Lifecycle | Merging two Signatures and marking one **Stale** are **Proposals** that an engineer approves. Nothing is deleted for being old. Older Signatures don't rank lower (can be added later). |
-| Feedback | Given on an Occurrence (what engineers review is an RCA report): confirm, correct, reject, annotate. Remediation results are set only by engineers. |
-| Rejected causes | Returned by search, but only as "engineers ruled this out; don't conclude it without new evidence", never as a candidate cause. |
-| Search tools | Two tools: `search_by_symptoms` (early, once symptoms are seen) and `search_by_cause` (once there is a hypothesis; returns remediations that worked and didn't). No prefetch. |
-| Hints, not evidence | Search hits are hypotheses to verify. The report records a verdict for each hint (`memory_hints`). |
+| What memory is | A catalog of **Signatures**, not a log of Investigations. The RCA report is the per-Investigation record; a Signature lists the alerts and reports it came from. One table. |
+| Unit of memory | A **Signature**: one distinct combination of symptom, root cause and Remediation (or none). Kept whether right or wrong. |
+| Judgements | Two separate fields: **Cause verdict** (unreviewed / correct / incorrect) and **Remediation result** (unknown / worked / didn't work). |
+| When it is recorded | Only on an engineer **Outcome** on an RCA report: Remediation applied, Remediation dismissed, cause confirmed, cause marked wrong. Never at the end of an Investigation. |
+| Remediation result | Set later by an engineer, separately from the Outcome that recorded the Remediation. |
+| Matching | Structured (project, kind, Origin, alert rule, Remediation target and change) plus fuzzy (symptom and cause embeddings, and an LLM same-cause judge). |
+| Lifecycle | Merging two Signatures and marking one **Stale** are **Proposals** that an engineer approves. Nothing is deleted for being old. |
+| Hints | Search hits are hypotheses, never evidence. Positive Hints (cause not ruled out, Remediation not failed) and negative Hints (cause incorrect, Remediation didn't work) are both returned, labelled. The report records a verdict for each Hint (`memory_hints`). |
+| Search tools | `search_by_symptoms` (once symptoms are seen) and `search_by_cause` (once there is a hypothesis; returns the cause's Remediations and results). No prefetch. |
 | Scope | Exactly one project for every read, search, change and Proposal. Nothing crosses projects. |
-| Permissions | Reuse `rcareport:view` (read, search) and `rcareport:update` (feedback, Proposal decisions). No new roles. |
-| Code location | `agents/common/src/common/memory/`: library and a LangChain middleware. An agent supplies only a converter and its run's project scope. |
-| Readers without a store | The portal assistant reads and gives feedback through the SRE agent's MCP tools, with the user's own token. |
+| Permissions | Reuse `rcareport:view` (read, search) and `rcareport:update` (Outcomes, Remediation results, Proposal decisions). No new roles. |
+| Code location | `agents/common/src/common/memory/`: library, recording entry point and a LangChain middleware for search. An agent supplies a converter and its run's project scope. |
+| Readers without a store | The portal assistant reads and gives Outcomes through the SRE agent's MCP tools, with the user's own token. |
 | Storage | SQLite first. Once phases 1–2 work, Postgres with pgvector is the backend from then on; SQLite stays for local dev and tests. |
 
 ## 1. Data model (`common/memory/models.py`)
@@ -33,28 +34,32 @@ class Signature(BaseModel):
     kind: str                        # "incident"
     namespace: str; project: str     # scope: authz and filtering
     origins: list[str]               # components/Resources where the cause lives
-    cause_text: str                  # what gets embedded for search_by_cause
+    keys: dict[str, str]             # structured symptom keys, e.g. alert rule (alert-started only), alerting component
+    symptom_text: str                # embedded for search_by_symptoms
+    symptom_embedding: list[float] | None
+    cause_text: str                  # embedded for search_by_cause
     cause_embedding: list[float] | None
     embedding_model: str | None
+    remediation: Remediation | None  # None when recorded from a cause Outcome alone
+    cause_verdict: Literal["unreviewed", "correct", "incorrect"]
+    remediation_result: Literal["unknown", "worked", "didnt_work"]
+    stale: bool
+    refs: list[Ref]                  # the alerts and reports it came from
     body: dict[str, Any]             # kind-specific (see below)
-    status: Literal["unreviewed", "confirmed", "rejected", "stale"]
     notes: list[Note]                # author, time, text
-    created_at: datetime; last_occurred_at: datetime
+    created_at: datetime; last_seen_at: datetime
 
-class Occurrence(BaseModel):
-    id: str
-    signature_id: str
-    report_id: str                   # the Investigation's RCA report
-    alert_id: str                    # links to the observer Incident
-    occurred_at: datetime
-    environment: str | None
-    component: str | None            # alerting component
-    keys: dict[str, str]             # exact-match keys: alert, release_line
-    symptom_text: str                # what gets embedded for search_by_symptoms
-    symptom_embedding: list[float] | None
-    evidence: list[str]              # 2–5 short observations from the report
-    review: Literal["unreviewed", "confirmed"]
-    notes: list[Note]
+class Remediation(BaseModel):
+    action: str                      # what was done, in words
+    target: dict[str, str]           # structured match key, e.g. target kind + name + changed fields
+    decision: Literal["applied", "dismissed"]
+
+class Ref(BaseModel):
+    source: Literal["alert", "manual"]  # observer alert, or a manual RCA from the portal assistant
+    alert_id: str | None             # the observer's alert entry (its Incident, if any, is found through it); None for manual
+    report_id: str                   # its RCA report
+    outcome: Literal["remediation_applied", "remediation_dismissed", "cause_confirmed", "cause_marked_wrong"]
+    by: str; at: datetime
 
 class Proposal(BaseModel):
     id: str
@@ -67,32 +72,27 @@ class Proposal(BaseModel):
     decided_by: str | None; decided_at: datetime | None
 ```
 
-`body` for `kind="incident"` (defined in the SRE agent, not the library):
+`body` for `kind="incident"` (defined in the SRE agent, not the library): `root_cause` (summary + short analysis; the engineer's text after a correction) and `evidence` (2–5 short observations from the first report).
 
-| Field | Contents |
-|---|---|
-| `root_cause` | summary + short analysis (the engineer's text after a correction) |
-| `remediations` | `[{action, result: worked \| didnt_work \| unknown, source: report \| engineer}]` |
-
-Status rules:
-- A Signature is **confirmed** as soon as any of its Occurrences is confirmed; **unreviewed** until then.
-- **Rejected** Signatures hold Occurrences whose cause an engineer ruled out: the symptom paired with the wrong cause.
-- **Stale** is set only by an approved Proposal. A new Occurrence attaching to a Stale Signature makes it current again (back to confirmed or unreviewed by the rule above).
-- A Signature left with no Occurrences is removed.
+Rules:
+- A Signature exists only because of an Outcome; every Outcome adds a `Ref`.
+- `cause_verdict` starts `unreviewed` for a Remediation Outcome, and is set by cause Outcomes.
+- `remediation_result` starts `unknown` and only an engineer sets it.
+- **Stale** is set only by an approved Proposal. A new Outcome attaching to a Stale Signature makes it current again.
 
 ## 2. Library (`agents/common/src/common/memory/`)
 
 | File | Contents |
 |---|---|
-| `models.py` | `Signature`, `Occurrence`, `Proposal`, `Note`, `SearchHit` |
-| `store.py` | `MemoryStore` interface + SQLAlchemy implementation: `memory_signatures`, `memory_occurrences`, `memory_proposals` tables, CRUD, candidate queries by `(namespace, project, kind)`. JSON columns as text. |
+| `models.py` | `Signature`, `Remediation`, `Ref`, `Proposal`, `Note`, `Outcome`, `SearchHit` |
+| `store.py` | `MemoryStore` interface + SQLAlchemy implementation: `memory_signatures` and `memory_proposals` tables, CRUD, candidate queries by `(namespace, project, kind)`, lookup by `report_id`. JSON columns as text. |
 | `vectors.py` | Embedding storage per backend (see Storage). |
 | `embeddings.py` | An `Embedder` protocol (`async embed(texts) -> list[vector]`). No provider dependency; the agent supplies it. |
-| `matching.py` | Record-time matching: which Signature an Occurrence joins (see §3). Takes an agent-supplied `same_cause(a, b) -> bool` judge. |
-| `retrieval.py` | `search_by_symptoms`, `search_by_cause`: scope filter → score → minimum score → top-k. |
-| `feedback.py` | confirm, correct, reject, annotate, remediation results; moving Occurrences; removing empty Signatures. |
+| `recording.py` | `record_outcome(outcome, draft)`: applies an Outcome (see §3). Takes an agent-supplied `same_cause(a, b) -> bool` judge. |
+| `matching.py` | Which Signature a draft matches (see §3). |
+| `retrieval.py` | `search_by_symptoms`, `search_by_cause`: scope filter → score → minimum score → top-k, positive and negative Hints labelled. |
 | `proposals.py` | Raising, deduplicating and deciding Proposals. |
-| `middleware.py` | `MemoryMiddleware` (see §4). |
+| `middleware.py` | `MemoryMiddleware` (search tools only, see §4). |
 
 Optional extra `common[memory]`: `sqlalchemy[asyncio]`, `numpy`, `langchain`; `pgvector` for the Postgres store. Agents that don't use memory don't pull them in.
 
@@ -106,122 +106,129 @@ Optional extra `common[memory]`: `sqlalchemy[asyncio]`, `numpy`, `langchain`; `p
 
 - The store returns candidates with their raw similarities; boosts, minimum score and top-k are applied by one shared ranking function, so all backends rank the same.
 - Postgres is the user's own DB (`SQL_BACKEND_URI`): the store runs `CREATE EXTENSION IF NOT EXISTS vector` at startup and falls back to BLOB mode if that fails.
-- No ANN index: one project's history is small and an exact scan is correct. The `vector` column is unsized, so changing the embedding model needs no migration; `embedding_model` keeps comparisons within one model. After a model change, a backfill re-embeds from the stored texts.
+- No ANN index: one project's catalog is small and an exact scan is correct. The `vector` column is unsized, so changing the embedding model needs no migration; `embedding_model` keeps comparisons within one model. After a model change, a backfill re-embeds from the stored texts.
+- `refs` is a JSON list on the Signature row, not a separate table. Lookup by report id searches it (`json_each` on SQLite, a JSONB containment index on Postgres). Adding a Ref reads and rewrites the row inside one transaction with the row locked (`SELECT … FOR UPDATE` on Postgres; SQLite serializes writes), so two Outcomes arriving at once can't lose one.
 - Default DB is the recording agent's existing report DB. Several agents can share one Postgres by pointing at the same URL (rows are told apart by `agent`).
 
-## 3. Recording and matching
+## 3. Recording Outcomes and matching
 
-At the end of a run, the middleware calls the agent's converter (`final_state -> (Signature draft, Occurrence) | None`) and then:
+An Outcome arrives (§6) with the report id. The agent's converter turns the stored RCA report (plus the Remediation, for Remediation Outcomes) into a Signature draft; `record_outcome` then applies it.
 
-1. **Candidates**: Signatures in the same project and kind, except Rejected, whose `origins` overlap the new Origin. Stale Signatures are included (a match brings them back).
-2. **Shortlist** by cause similarity (embeddings), then the agent's `same_cause` LLM judge yes/no on each shortlisted Signature.
-3. **No match**: create a new unreviewed Signature with this Occurrence.
-4. **One match**: attach the Occurrence; update `last_occurred_at`; add the report's remediations not already listed.
-5. **Several matches**: attach to the best and raise a merge Proposal for the others.
-6. **The new cause matches a Rejected Signature**: still record a new Signature, with a note "same cause as a Signature engineers rejected" (see Open questions).
+**Matching a draft to an existing Signature** (all must hold):
+1. **Structured**: same project and kind; `origins` overlap; for a Remediation draft, the same Remediation `target` (target kind, name and changed fields), or both without a Remediation.
+2. **Symptom**: same alert rule key (alert-started reports only), or symptom similarity above the floor.
+3. **Cause**: shortlist by cause similarity (embeddings), then the agent's `same_cause` LLM judge yes/no.
 
-Embedding failures don't block recording: the entry is stored without embeddings and is still found by structured matching. Any failure logs a warning and never fails the run.
+Stale Signatures are candidates (a match brings them back).
 
-## 4. Middleware
+**By Outcome:**
+- **Remediation applied / dismissed**: match the (symptom, cause, Remediation) draft. No match: new Signature, `cause_verdict: unreviewed`, `remediation_result: unknown`. Match: add the Ref, update `last_seen_at`. If the only Signature for this report has no Remediation yet, it is filled in instead of creating another.
+- **Cause confirmed / marked wrong**: set `cause_verdict` (`correct` / `incorrect`) on every Signature that has a Ref to this report. If there is none, record a (symptom, cause) Signature without a Remediation. Marked wrong with a corrected cause and Origin also records a (symptom, corrected cause) Signature with `cause_verdict: correct`.
+- **Several matches**: attach to the best and raise a merge Proposal for the others.
+- Only `root_cause_identified` reports can be recorded; an Outcome on any other report is refused.
+- **Manual RCAs** (started from the portal assistant with `analyze_runtime_state`) are recorded like any other report. They have no observer alert, so their Ref has `source: manual` and no `alert_id`, and they never match or boost on "same alert": their synthetic rule `manual-rca-trigger` is the same for all of them. They match on Origin, cause and symptom similarity only.
+
+Embedding failures don't block recording: the Signature is stored without embeddings and is still found by structured matching. A recording failure is reported to the caller; it never changes the RCA report.
+
+## 4. Middleware (search during an Investigation)
 
 - **Tools** (bound to the run's project; the model can't pass namespace or project):
   - `search_by_symptoms(symptoms, component?, alert?)`
   - `search_by_cause(cause, origin?)`
-  - `propose_stale(signature_id, reason)`: for a hit whose Origin or configuration no longer exists. One pending Proposal per Signature; a second call adds the reason to it.
-- **`after_agent`**: recording, as in §3.
-- `Agent.create` builds middleware with no arguments today (`agents/sre-agent/src/agent/agent.py:103`); it needs per-run arguments (scope, report id).
+  - `propose_stale(signature_id, reason)`: for a hit whose Origin or configuration no longer exists. One pending Proposal per Signature; a second call adds the reason to it. The Proposal records the run's report id.
+- No recording in the run (ADR 0002).
+- `Agent.create` builds middleware per Investigation with the run's scope and report id (AGE-5).
 
 ### Ranking
 
-- **Symptoms**: cosine between the query and each Occurrence's `symptom_embedding`; a Signature scores by its best Occurrence. Boosts: query component is an Origin; query component is the alerting component; same alert; same environment; same release line; Signature confirmed.
+- **Symptoms**: cosine between the query and `symptom_embedding`. Boosts: query component is an Origin; query component is the alerting component; same alert (alert-started refs only); cause correct; Remediation worked.
 - **Cause**: cosine between the query and `cause_embedding`, plus the Origin boost.
 - **Minimum**: a semantic floor when a text was given and embeddings worked; otherwise at least one boost key must match. Weights and floor are tuned on real data, then fixed.
 - **Fallback**: without embeddings (not configured, failed, or no text), the boosts alone rank.
-- Stale Signatures are never returned. Rejected ones are returned in a separate "ruled out" list, never ranked as candidates.
-- k = 3.
+- **Negative Hints**: Signatures with `cause_verdict: incorrect` are returned in a separate "ruled out" list, never ranked as candidates. A `didnt_work` Remediation is shown on its hit as "didn't work".
+- Signatures with the same cause are grouped into one hit, listing each Remediation with its result.
+- Stale Signatures are never returned. k = 3.
 
-A hit: Signature id, status, occurrence count and last date, short symptoms, root cause, Origin, remediations with results ("result unknown" until an engineer sets it), and report links.
+A hit: Signature ids, Cause verdict, how many reports (labelled alert or manual) and the last date, short symptoms, root cause, Origin, Remediations with decision and result ("result unknown" until an engineer sets it), and report links.
 
 ## 5. SRE agent integration (`agents/sre-agent`)
 
-- **Converter** (`src/memory/incident.py`): `RCAReport` + report id → Signature draft + Occurrence, only for `root_cause_identified`.
-  - `origins`: components/Resources of the top root cause's findings. `component`/`environment`: from the alert. `keys`: `alert`, `release_line`.
+- **Converter** (`src/memory/incident.py`): stored RCA report (+ Remediation) → Signature draft, only for `root_cause_identified`.
+  - `origins`: components/Resources of the top root cause's findings. `keys`: alert rule (alert-started reports only), alerting component.
   - `symptom_text`: alert name and description, source query/metric, key error lines as logged. Observations only, no conclusions.
   - `cause_text`: top root cause summary + Origin.
-  - `body.root_cause`: summary + analysis. `body.remediations`: `recommended_actions`, each with `result: unknown`, `source: report`. `evidence`: up to 3 observations.
+  - `Ref.alert_id` comes from the stored report row's `alert_id`, which the observer supplied, not from the LLM's echo. The RCA receives the observer's alert id, not the Incident's own id. A manual RCA's report row holds a locally made `manual-…` id: the converter sets `source: manual` and leaves `alert_id` empty instead of storing it.
+  - `remediation.target`: from the report's `recommended_actions` change (target kind, release binding, changed fields).
 - **Same-cause judge**: one cheap LLM call with the two causes and Origins.
-- **Report actions**: when an action's status changes (`PUT /api/v1/rca-agent/reports/{id}`), a `dismissed` action is dropped from the Signature's remediations and an `applied` one is kept. Neither sets `result`.
+- **Report actions**: when an action's status changes to `applied` or `dismissed` (`PUT /api/v1/rca-agent/reports/{id}`), that is a Remediation Outcome and is recorded (§3).
 - **Report model**: `RCAReport.memory_hints: list[MemoryHint]`, `MemoryHint{signature_id, verdict: confirmed | ruled_out | stale | not_checked, note}`.
 - **Prompt** (`rca_agent_prompt.j2`, only when memory is on):
-  - Once you have seen the symptoms, call `search_by_symptoms` with them in your own words plus a key error line. With a candidate cause, call `search_by_cause` to see how it was fixed and what didn't work.
-  - Past Signatures are hypotheses, never evidence. The same symptoms can have a different Origin: check the past Origin's current state before naming it.
-  - A "ruled out" hit is a cause engineers rejected: don't conclude it without new evidence.
+  - Once you have seen the symptoms, call `search_by_symptoms` with them in your own words plus a key error line. With a candidate cause, call `search_by_cause` to see what worked and what didn't.
+  - Hints are hypotheses, never evidence. The same symptoms can have a different Origin: check the past Origin's current state before naming it.
+  - A "ruled out" Hint is a cause engineers marked wrong for these symptoms: don't conclude it without new evidence. Don't recommend a Remediation that didn't work without saying why it would work now.
   - If a hit's Origin or configuration no longer exists, call `propose_stale`.
-  - If a hint is ruled out, list it in `excluded_causes`. Record a verdict for every hint in `memory_hints`.
+  - If a Hint is ruled out, list it in `excluded_causes`. Record a verdict for every Hint in `memory_hints`.
 - **Config** (`src/config.py`): `memory_enabled` (default false), `memory_record` (default true), `memory_db_url` (default: report DB), `memory_top_k` (3), `memory_embedding_model` (empty = structured only), `memory_embedding_api_key`, `memory_embedding_base_url` (default: the RCA model's).
 - **Helm** (`install/helm/openchoreo-observability-plane`): `rca.memory.*` values → env vars.
 
-## 6. Feedback and Proposals
+## 6. Outcomes, Remediation results and Proposals
 
-Feedback on an **Occurrence**:
-- **confirm**: the Occurrence is confirmed, so its Signature becomes confirmed.
-- **correct** `{root_cause, origin}`: the Occurrence moves to the Signature that matches the corrected cause (§3 matching) or to a new one; it counts as confirmed there. If the move leaves two Signatures that are the same, a merge Proposal is raised.
-- **reject**: the Occurrence moves to a Rejected Signature for its symptom and the wrong cause.
-- **annotate**: adds a note; nothing else changes.
-- A Signature left with no Occurrences is removed.
+**Outcomes** (each records or updates Signatures, §3):
+- Remediation applied / dismissed: the existing report action update.
+- `POST /api/v1/memory/reports/{report_id}/cause` `{verdict: correct|incorrect, root_cause?, origin?}`.
 
-Remediations on a **Signature**: set `worked` / `didnt_work` on one, or add one done outside the report (`source: engineer`).
+**On a Signature**:
+- `POST /api/v1/memory/signatures/{id}/remediation-result` `{result: worked|didnt_work}`: only for a Signature with an applied Remediation.
+- `POST /api/v1/memory/signatures/{id}/notes` `{note}`.
 
 **Proposals**: list pending ones for a project; approve or decline.
-- Approving a merge moves the absorbed Signatures' Occurrences, notes and remediations into the kept one and removes the absorbed ones.
-- Approving stale sets the status to Stale.
+- Approving a merge moves the absorbed Signatures' Refs and notes into the kept one and removes the absorbed ones.
+- Approving stale sets `stale`.
 - Pending Proposals change nothing in search.
 
-REST (`src/api/memory_routes.py`):
-- `GET /api/v1/memory/signatures?namespace&project&component&since&status`
-- `GET /api/v1/memory/signatures/{id}` (with Occurrences)
-- `GET /api/v1/memory/occurrences/by-report/{report_id}`
-- `POST /api/v1/memory/occurrences/{id}/feedback` `{action: confirm|correct|reject|annotate, root_cause?, origin?, note?}`
-- `POST /api/v1/memory/signatures/{id}/remediations` `{index?, action?, result}`
+Reads:
+- `GET /api/v1/memory/signatures?namespace&project&component&since&cause_verdict`
+- `GET /api/v1/memory/signatures/{id}`
+- `GET /api/v1/memory/signatures/by-report/{report_id}`
 - `GET /api/v1/memory/proposals?namespace&project&status`
 - `POST /api/v1/memory/proposals/{id}/decision` `{decision: approve|decline}`
 
-MCP (`src/mcp_server.py`): `list_incident_signatures`, `get_incident_signature`, `search_incident_signatures` (free text), `give_incident_feedback`, `set_remediation_result`, `list_memory_proposals`, `decide_memory_proposal`. `namespace` and `project` are required on every list and search.
+MCP (`src/mcp_server.py`): `list_incident_signatures`, `get_incident_signature`, `search_incident_signatures` (free text), `record_cause_outcome`, `set_remediation_result`, `list_memory_proposals`, `decide_memory_proposal`. `namespace` and `project` are required on every list and search.
 
 ## 7. Authorization
 
-*The agent's own identity.* Background runs use the `openchoreo-rca-agent` OAuth client with the cluster-wide, view-only `rca-agent` role. The agent reads its memory tables directly, so scope is enforced in code: every search, match and Proposal during a run is filtered to the alert's namespace + project. A hint from another project would leak it into a report, so there is no namespace-wide option.
+*The agent's own identity.* Background runs use the `openchoreo-rca-agent` OAuth client with the cluster-wide, view-only `rca-agent` role. The agent reads its memory tables directly, so scope is enforced in code: every search and Proposal during a run is filtered to the alert's namespace + project. A Hint from another project would leak it into a report, so there is no namespace-wide option.
 
 *Users* (REST, MCP, portal assistant, Backstage): the existing PDP check with the caller's own token (`common.auth`, as for RCA report routes).
 
 | Operation | Check |
 |---|---|
-| Get a Signature or Occurrence | `rcareport:view` on its project; deny if it has no project (fail closed) |
+| Get a Signature | `rcareport:view` on its project; deny if it has no project (fail closed) |
 | List or search in a project | one `rcareport:view` check on that project before the query |
-| Feedback, remediation results, Proposal decisions | `rcareport:update` on the project |
+| Outcomes, Remediation results, notes, Proposal decisions | `rcareport:update` on the project |
 
 - Every search and list covers exactly one project, even for a user with access to several.
-- Merges and moves never cross projects, so every report linked from a Signature is visible to anyone who can see it.
+- Matching and merges never cross projects, so every report linked from a Signature is visible to anyone who can see it.
 - The library takes the view/update action names as config per `kind`, so another agent (for example FinOps) can use its own.
 
 ## 8. Portal assistant
 
 - Add the SRE MCP memory tools to the tool tiers in `src/agent/builder.py`.
-- Add `search_incident_signatures` to `READ_OVERRIDES` in `src/agent/tool_registry.py` (`search_*` isn't a read prefix). Feedback and Proposal decisions are writes and go through the assistant's existing write confirmation.
-- Prompt: for "has this happened before?", "how did we fix it?" or "recent incidents in my project", call these tools for the project in context (ask if none). Answer grouped by Signature: cause, how many times and when, remediations that worked, and links to each Occurrence's report.
+- Add `search_incident_signatures` to `READ_OVERRIDES` in `src/agent/tool_registry.py` (`search_*` isn't a read prefix). Outcomes, Remediation results and Proposal decisions are writes and go through the assistant's existing write confirmation.
+- Prompt: for "has this happened before?", "how did we fix it?" or "recent incidents in my project", call these tools for the project in context (ask if none). Answer grouped by cause: how many times and when, Remediations that worked and didn't, causes ruled out, and links to the reports.
 
 ## 9. Backstage (`openchoreo/backstage-plugins`, RCA report page)
 
-- A **Memory** panel for the report's Occurrence: Confirm / Mark wrong / Correct / Add note, and remediation results.
+- A **Memory** panel for the report: Confirm cause / Mark cause wrong (with an optional corrected cause) / Add note; the report's Signatures with their Remediation results, settable once applied.
 - **Similar past incidents**: the report's `memory_hints` with their verdicts and links.
 - **Pending Proposals** for the project, with approve/decline.
 
 ## 10. Phases
 
-1. **Shared module on SQLite**: models, store, structured and semantic retrieval, matching, middleware with the tools and recording, tests with a fake embedder.
-2. **SRE agent integration**: converter, same-cause judge, prompt rules, `memory_hints`, config.
+1. **Shared module on SQLite**: models, store, recording Outcomes and matching, structured and semantic retrieval, middleware with the search tools, tests with a fake embedder.
+2. **SRE agent integration**: converter, same-cause judge, recording on report action updates, the cause Outcome endpoint with authz, prompt rules, `memory_hints`, config.
 3. **pgvector store**: the backend from here on; Helm values.
-4. **Feedback and Proposals**: REST and MCP, authz, `propose_stale`, merge Proposals, report action sync.
+4. **Results and Proposals**: Remediation results, notes, `propose_stale` decisions and merge Proposal decisions, read REST and MCP with authz.
 5. **Portal assistant**: MCP tools and prompt.
 6. **Backstage panel**.
 
@@ -229,6 +236,9 @@ The first slice is phases 1–2: see [agent-memory-mvp.md](agent-memory-mvp.md).
 
 ## Open questions
 
-- An Investigation concludes a cause that matches a Rejected Signature (the agent ignored the "ruled out" hint, or the cause is right this time). The plan records a new Signature with a note so an engineer sees it; confirm this is the wanted behaviour.
-- Ranking weights and minimum score: set from real data before the memory is relied on.
+- **Conflicting cause Outcomes**: two reports attached to one Signature get different cause verdicts. The plan keeps each report's Outcome on its Ref and lets the latest set `cause_verdict`; confirm, or show the split instead.
+- **Cause verdicts across Remediations**: a cause marked wrong on one report updates only the Signatures with a Ref to that report, not other Signatures with the same symptom and cause. Decide whether it should spread.
+- **Symptom text source**: the stored report's alert name and description are the LLM's echo of the alert. Decide whether to store the observer's alert payload with the report so the converter can use it.
+- **Dismissed Remediations as Hints**: shown with their decision, ranked like any other; decide whether they should rank lower.
+- Ranking weights and minimum score: set from real data before memory is relied on.
 - Kubernetes event/condition reasons (`OOMKilled`, `CrashLoopBackOff`) as boosts: decide once ranking is seen on real data.
