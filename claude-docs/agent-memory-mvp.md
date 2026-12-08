@@ -53,18 +53,21 @@ Tests: converter on a stored `root_cause_identified` report (and `None` for the 
 
 ## 4. Tickets
 
-All on branch `agent-memory-mvp` off `main`.
+Tickets live in Linear, team **Agent-memory-oc** (`AGE`), as vertical slices with native "blocked by" links; the issues are the source of truth. All on branch `agent-memory-mvp` off `main`.
 
-| # | Ticket | Blocked by |
-|---|---|---|
-| 01 | Models and SQLite store | – |
-| 02 | Structured ranking and `search_by_symptoms` / `search_by_cause` | 01 |
-| 03 | Embedder protocol and semantic ranking | 02 |
-| 04 | Record-time matching, merge Proposals, `propose_stale` | 03 |
-| 05 | `MemoryMiddleware` and per-run middleware in `Agent.create` | 02 |
-| 06 | SRE converter and same-cause judge | 01 |
-| 07 | Wire memory into the RCA agent: config, middleware, embedder | 04, 05, 06 |
-| 08 | `memory_hints` on the report and prompt rules | 07 |
+This slice (phases 1–2):
+
+| Ticket | Blocked by |
+|---|---|
+| [AGE-5](https://linear.app/agent-memory-oc/issue/AGE-5) Per-run middleware in the SRE agent | – |
+| [AGE-6](https://linear.app/agent-memory-oc/issue/AGE-6) Tracer bullet: record and recall by structured keys | AGE-5 |
+| [AGE-7](https://linear.app/agent-memory-oc/issue/AGE-7) Semantic symptom search | AGE-6 |
+| [AGE-8](https://linear.app/agent-memory-oc/issue/AGE-8) `propose_stale` tool | AGE-6 |
+| [AGE-9](https://linear.app/agent-memory-oc/issue/AGE-9) `search_by_cause` with remediations | AGE-7 |
+| [AGE-11](https://linear.app/agent-memory-oc/issue/AGE-11) Record-time matching and merge Proposals | AGE-9 |
+| [AGE-12](https://linear.app/agent-memory-oc/issue/AGE-12) `memory_hints` and prompt rules | AGE-9 |
+
+Later phases: AGE-16 (pgvector + Helm), AGE-10, AGE-13, AGE-14, AGE-17, AGE-18 (feedback, Proposals, authz), AGE-15, AGE-19 (portal assistant), AGE-20, AGE-21 (Backstage).
 
 ## Open questions
 
