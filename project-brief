@@ -1,0 +1,46 @@
+Project: Incident Memory for OpenChoreo AI Agents
+
+OpenChoreo includes AI agents that help operate applications. The SRE agent investigates alerts using logs, metrics, traces, and platform data, and produces root cause analysis (RCA) reports. The portal assistant answers developer and platform engineer questions inside the Backstage portal.
+
+Today these agents have no long-term memory. Each investigation starts from scratch, even when the same service failed the same way last week. Past RCA reports are stored but never used to guide new investigations. Knowledge such as known failure patterns, fixes that worked, and fixes that did not is lost once an incident is closed.
+
+The scope of this project is to design and build an incident memory layer for OpenChoreo agents. The SRE agent is the main user, and the portal assistant is a second user.
+
+The project should:
+
+Design a memory model for incidents: symptoms, affected resources, root cause, evidence, remediation, and outcome.
+Record each completed investigation into memory automatically, with an option for engineers to confirm, correct, or annotate it.
+Retrieve similar past incidents during a new investigation, using a mix of structured matching (same component, alert, or error) and semantic search.
+Use past incidents as hints in the SRE agent, without letting them replace evidence from the current incident.
+Keep memory accurate over time by expiring stale entries, merging duplicates, and respecting OpenChoreo authorization so users only see incidents they have access to.
+Let the portal assistant answer questions such as "has this happened before?" and "how did we fix it last time?"
+Build it as a shared module so other OpenChoreo agents can reuse it.
+
+For example, after this project:
+
+When a payment service starts failing with connection timeouts, the SRE agent finds that the same issue happened twice last month because of a database connection limit, and checks that first.
+An engineer marks a past RCA as wrong, and the agent stops suggesting that cause.
+A developer asks the portal assistant about recent incidents for their Project and gets a summary with links to the reports.
+
+An important part of the project is evaluation. Evaluation will replay a set of incidents and measure whether memory makes investigations faster and more accurate, and how often it misleads the agent.
+
+=== My Scratch Notes ====
+
+What we are trying to do:
+Right now the agent doesn't have any long term memory. It can’t use the stored previous report. Even when a similar incident keeps happening the agents run without any context
+
+How we will do it:
+- We will create a new record type called an “incident” which have symptom, affected resources, root cause, evidence, remediation, outcome.
+- At the end of each agent run, it will create an entry in the db.
+- And we will give two new tools, one to search by symptom and one to search by root cause. So once the agent gets the symptom it can search for that symptom and once it finds a cause it can search by cause to find the solutions that worked or did not work. Symptom and root cause will be vector embeddings so semantic search can be done on them. Then top k candidates will be chosen. Also structured search will be used to rank them as well. Like affected resources, release lines.
+- Current sqlite is for dev. For production postgres is recommended, so we can use pgvector for embedding search.
+- Similar entries will be merged after approval of the engineer by the agent
+- Stale entries that don’t apply to the current environment configurations will be expired(marked stale) by the agent with engineer approval.
+- Each result will be accompanied by engineer feedback. It will be marked confirm, corrected, reject. This status will be used to give both correct and incorrect root cause and remediation hints, so the agent can avoid doing a rejected action again.
+- IF A SYMPTOM OR A CAUSE IS DIFFERENT FROM ONES IN MEMORY DON’T TRY TO FIT THEM TO ALREADY EXISTING ONE. THIS IS A NEW SIGNATURE WHICH MUST BE ADDED TO MEMORY AS A NEW SIGNATURE.
+
+Testing
+- A fixed set of scenarios
+- With memory and without memory
+- Scored by accuracy, time taken
+- Token usage will also be measured but is not integral to the scoring

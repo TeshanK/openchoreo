@@ -120,6 +120,23 @@ Reports appear in the portal under **Project → RCA REPORTS**. Pick the environ
 
 RESULT_PLACEHOLDER
 
+## Portal assistant (platform agent)
+
+Run 2026-12-08. Image from source: `make docker.build.portal-assistant`, then tag as `cr.openchoreo.dev/openchoreo/portal-assistant:latest-dev` and `k3d image import`. Secret `portal-assistant-secret` in `openchoreo-control-plane` with key `PORTAL_ASSISTANT_LLM_API_KEY`.
+
+```bash
+helm upgrade openchoreo-control-plane install/helm/openchoreo-control-plane -n openchoreo-control-plane \
+  --reuse-values --server-side=false \
+  --set portalAssistant.enabled=true --set portalAssistant.llm.secretName=portal-assistant-secret \
+  --set portalAssistant.llm.modelName=openai:gpt-5-mini \
+  --set portalAssistant.config.rcaAgentApiUrl=http://rca-agent.openchoreo.localhost:11080 \
+  --set backstage.features.assistant.enabled=true
+# then re-run the cluster-gateway-ca ConfigMap step (k3d-install.sh ~line 320)
+```
+
+- Startup logs `MCP probe failed (will retry on first request)`: expected, there's no user token at startup.
+- The startup LLM test can hang over 60 s when OpenAI is slow, and the liveness probe (30 s delay, 3 x 10 s) restarts the pod. It settles after a few restarts.
+
 ## 6. Turn it off
 
 ```bash

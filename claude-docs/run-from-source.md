@@ -75,12 +75,11 @@ M=0.0.0-latest-dev
 make k3d.load
 
 # 2.6 Install all four planes from the local charts, with a patched copy of the installer.
-#     The copy changes three things (the repo's script stays as it is):
-#     - Skips the Gateway API CRD apply. Since k3s v1.37.2, k3s installs Gateway API CRDs
-#       (v1.6.3) itself through its bundled gateway-api-crd HelmChart. The installer's
-#       v1.5.1 `kubectl apply --server-side` conflicts with them ("Apply failed with 2
-#       conflicts: conflicts with "helm"") and the script exits. The k3s CRDs are newer
-#       and work.
+#     The copy changes two things (the repo's script stays as it is):
+#     - (Removed 2026-12-08.) It used to skip the Gateway API CRD apply because k3s v1.37.2
+#       shipped its own CRDs. Since #5775 the k3d config passes --disable=gateway-api-crd,
+#       so the installer's apply is needed again. Skipping it now makes ThunderID fail with
+#       `no matches for kind "HTTPRoute"`.
 #     - Pins LOCAL_ROOT to this checkout, since the copy no longer sits inside it.
 #     - Raises prometheus-operator's limits at install time (see 2.7 for why). Otherwise
 #       the installer fails with "prometheus-operator did not create StatefulSet
@@ -89,11 +88,9 @@ cp install/k3d/k3d-install.sh /tmp/k3d-install.sh
 sed -i \
   -e "s|^LOCAL_ROOT=\"\"\$|LOCAL_ROOT=\"$PWD\"|" \
   -e 's|^if \[\[ -f "\$_script" \]\]; then$|if false; then|' \
-  -e '/gateway-api\/releases\/download/d' \
-  -e 's|^    \$KUBECTL apply --server-side \\$|    : \\|' \
   -e 's|--version "\$METRICS_PROMETHEUS_VERSION"$|& \\\n        --set kube-prometheus-stack.prometheusOperator.resources.limits.cpu=2 \\\n        --set kube-prometheus-stack.prometheusOperator.resources.requests.cpu=50m \\\n        --set kube-prometheus-stack.prometheusOperator.resources.limits.memory=256Mi|' \
   /tmp/k3d-install.sh
-diff install/k3d/k3d-install.sh /tmp/k3d-install.sh   # expect exactly these 4 hunks
+diff install/k3d/k3d-install.sh /tmp/k3d-install.sh   # expect exactly these 3 hunks
 OPENCHOREO_HELM_REPO=$PWD/install/helm bash /tmp/k3d-install.sh --with-build --with-observability
 
 # 2.7 Check prometheus-operator stays up. The chart's defaults (40m CPU, 60Mi memory,
