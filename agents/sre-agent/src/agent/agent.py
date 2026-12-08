@@ -5,12 +5,16 @@ import asyncio
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import httpx
 from langchain.agents import create_agent
-from langchain.agents.middleware import SummarizationMiddleware, TodoListMiddleware
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    SummarizationMiddleware,
+    TodoListMiddleware,
+)
 from langchain.agents.structured_output import ProviderStrategy, StructuredOutputValidationError
 from langchain_core.callbacks import BaseCallbackHandler, UsageMetadataCallbackHandler
 from langchain_core.runnables import Runnable, RunnableConfig
@@ -43,6 +47,9 @@ from src.templates import render
 
 logger = logging.getLogger(__name__)
 
+# Builds a middleware instance for one Investigation from its scope and RCA report id.
+InvestigationMiddlewareFactory = Callable[[AlertScope, str], AgentMiddleware]
+
 
 class Agent:
     def __init__(
@@ -51,10 +58,11 @@ class Agent:
         name: str,
         template: str,
         tools: set[str],
-        middleware: list[type],
+        middleware: list[type[AgentMiddleware]],
         response_format: type[BaseModel],
         recursion_limit: int,
         use_summarization: bool = False,
+        investigation_middleware: list[InvestigationMiddlewareFactory] | None = None,
     ):
         self.name = name
         self.template = template
@@ -63,6 +71,8 @@ class Agent:
         self.recursion_limit = recursion_limit
         self.model = get_model()
         self._middleware_classes = middleware
+        # Built per Investigation, for middleware that needs its scope or report id.
+        self._investigation_middleware = investigation_middleware or []
         self._use_summarization = use_summarization
 
     async def create(
@@ -70,7 +80,15 @@ class Agent:
         auth: httpx.Auth,
         usage_callback: BaseCallbackHandler | None = None,
         context: dict[str, Any] | None = None,
+        report_id: str | None = None,
     ) -> tuple[Runnable, LoggingMiddleware | None]:
+        scope: AlertScope | None = (context or {}).get("scope")
+        if self._investigation_middleware and (scope is None or report_id is None):
+            raise ValueError(
+                f"Agent {self.name!r} has per-Investigation middleware and needs "
+                "context['scope'] and report_id"
+            )
+
         tools: list[BaseTool] = []
 
         if self.tools:
@@ -100,7 +118,9 @@ class Agent:
         if context:
             template_context.update(context)
 
-        middleware = [m() for m in self._middleware_classes]
+        middleware: list[AgentMiddleware] = [m() for m in self._middleware_classes]
+        if scope is not None and report_id is not None:
+            middleware.extend(build(scope, report_id) for build in self._investigation_middleware)
         if self._use_summarization:
             middleware.append(SummarizationMiddleware(model=self.model, trigger=("fraction", 0.8)))
 
@@ -306,7 +326,10 @@ async def run_analysis(
             usage_callback = UsageMetadataCallbackHandler()
 
             rca_agent, rca_logging = await RCA_AGENT.create(
-                auth=get_oauth2_auth(), usage_callback=usage_callback, context={"scope": scope}
+                auth=get_oauth2_auth(),
+                usage_callback=usage_callback,
+                context={"scope": scope},
+                report_id=report_id,
             )
 
             content = render(

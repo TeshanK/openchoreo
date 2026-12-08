@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
+from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import AIMessageChunk, ToolMessage
 
 import src.agent.agent as agent_module
@@ -86,6 +87,57 @@ async def test_create_filters_mcp_tools():
     assert runnable == "CONFIGURED"
     assert isinstance(logging_mw, LoggingMiddleware)
     fake_agent.with_config.assert_called_once_with({"recursion_limit": 42})
+
+
+@pytest.mark.asyncio
+async def test_create_builds_investigation_middleware_with_scope_and_report_id():
+    captured = {}
+    fake_agent = MagicMock()
+
+    def fake_create_agent(**kwargs):
+        captured.update(kwargs)
+        return fake_agent
+
+    class ScopedMiddleware(AgentMiddleware):
+        def __init__(self, namespace, project, report_id):
+            super().__init__()
+            self.namespace = namespace
+            self.project = project
+            self.report_id = report_id
+
+    agent_obj = _make_agent(
+        tools=set(),
+        investigation_middleware=[
+            lambda scope, report_id: ScopedMiddleware(scope.namespace, scope.project, report_id)
+        ],
+    )
+
+    with (
+        patch("src.agent.agent.create_agent", fake_create_agent),
+        patch("src.agent.agent.render", lambda *a, **k: "PROMPT"),
+    ):
+        await agent_obj.create(auth=AUTH, context={"scope": SCOPE}, report_id="r1")
+
+    middleware = captured["middleware"]
+    assert isinstance(middleware[0], LoggingMiddleware)  # argument-free middleware still built
+    scoped = [m for m in middleware if isinstance(m, ScopedMiddleware)]
+    assert len(scoped) == 1
+    assert (scoped[0].namespace, scoped[0].project, scoped[0].report_id) == ("ns", "p", "r1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kwargs", [{}, {"context": {"scope": SCOPE}}, {"report_id": "r1"}])
+async def test_create_requires_scope_and_report_id_for_investigation_middleware(kwargs):
+    agent_obj = _make_agent(
+        tools=set(), investigation_middleware=[lambda scope, report_id: AgentMiddleware()]
+    )
+
+    with (
+        patch("src.agent.agent.create_agent", return_value=MagicMock()),
+        patch("src.agent.agent.render", lambda *a, **k: "PROMPT"),
+        pytest.raises(ValueError, match=r"context\[.scope.\] and report_id"),
+    ):
+        await agent_obj.create(auth=AUTH, **kwargs)
 
 
 def test_analysis_agents_use_native_binding_tools():
@@ -171,6 +223,20 @@ async def test_run_analysis_completes_and_upserts():
     assert kw["report_id"] == "r1"
     assert kw["project_uid"] == "proj-uid"
     assert kw["report"]["summary"]
+
+
+@pytest.mark.asyncio
+async def test_run_analysis_gives_the_rca_agent_its_scope_and_report_id():
+    backend = MagicMock()
+    backend.upsert_rca_report = AsyncMock(return_value={"result": "created"})
+    patches = _patched_run(make_rca_report(), backend)
+
+    with patches[0] as rca_create, patches[1], patches[2], patches[3], patches[4], patches[5]:
+        await run_analysis(report_id="r1", alert_id="a1", alert={}, scope=SCOPE)
+
+    kw = rca_create.await_args.kwargs
+    assert kw["context"]["scope"] is SCOPE
+    assert kw["report_id"] == "r1"
 
 
 @pytest.mark.asyncio
