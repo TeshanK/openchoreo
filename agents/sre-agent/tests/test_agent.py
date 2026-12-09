@@ -15,7 +15,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import AIMessageChunk, ToolMessage
 
 import src.agent.agent as agent_module
-from common.memory import MemoryMiddleware, Ref, SignatureDraft, record_outcome
+from common.memory import MemoryMiddleware, MemoryScope, Ref, SignatureDraft, record_outcome
 from src.agent.agent import Agent, RCA_AGENT, REMED_AGENT, run_analysis, stream_chat
 from src.agent.middleware import LoggingMiddleware
 from src.agent.tool_registry import TOOLS
@@ -428,3 +428,40 @@ async def test_memory_on_binds_search_to_the_investigations_project(monkeypatch,
     result = json.loads(await search.ainvoke({"symptoms": "s", "component": "c"}))
 
     assert [h["report_ids"] for h in result["hints"]] == [["report-p"]]
+
+
+@pytest.mark.asyncio
+async def test_memory_on_binds_propose_stale_to_the_investigations_report(
+    monkeypatch, memory_store
+):
+    monkeypatch.setattr(settings, "memory_enabled", True)
+    draft = SignatureDraft(
+        agent="sre-agent",
+        kind="incident",
+        namespace=SCOPE.namespace,
+        project=SCOPE.project,
+        origins=["c"],
+        keys={"alerting_component": "c"},
+        symptom_text="s",
+        cause_text="x",
+    )
+    ref = Ref(
+        source="manual",
+        alert_id=None,
+        report_id="report-old",
+        outcome="remediation_applied",
+        by="u",
+        at=datetime(2026, 12, 1, tzinfo=UTC),
+    )
+    signature = await record_outcome(memory_store, draft, ref)
+
+    with patch("src.memory.service.get_memory_store", return_value=memory_store):
+        [build] = memory_investigation_middleware()
+        middleware = build(SCOPE, "r1")
+    [propose] = [t for t in middleware.tools if t.name == "propose_stale"]
+    await propose.ainvoke({"signature_id": signature.id, "reason": "c was deleted"})
+
+    [proposal] = await memory_store.pending_proposals(
+        MemoryScope(namespace=SCOPE.namespace, project=SCOPE.project)
+    )
+    assert (proposal.signature_ids, proposal.raised_by_report) == ([signature.id], "r1")

@@ -1,7 +1,7 @@
 # Copyright 2026 The OpenChoreo Authors
 # SPDX-License-Identifier: Apache-2.0
 
-"""SQLAlchemy store for Signatures, on the agent's own engine (SQLite or Postgres)."""
+"""SQLAlchemy store for Signatures and Proposals, on the agent's own engine (SQLite or Postgres)."""
 
 import json
 import logging
@@ -27,7 +27,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from common.memory.models import MemoryScope, Note, Ref, Remediation, Signature
+from common.memory.models import MemoryScope, Note, Proposal, Ref, Remediation, Signature
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +58,23 @@ memory_signatures = Table(
     Column("created_at", String, nullable=False),
     Column("last_seen_at", String, nullable=False),
     Index("idx_memory_signatures_scope_kind", "namespace", "project", "kind"),
+)
+
+memory_proposals = Table(
+    "memory_proposals",
+    metadata,
+    Column("id", String, primary_key=True),
+    Column("namespace", String, nullable=False),
+    Column("project", String, nullable=False),
+    Column("action", String, nullable=False),
+    Column("signature_ids", Text, nullable=False),
+    Column("reason", Text, nullable=False),
+    Column("raised_by_report", String, nullable=True),
+    Column("status", String, nullable=False),
+    Column("created_at", String, nullable=False),
+    Column("decided_by", String, nullable=True),
+    Column("decided_at", String, nullable=True),
+    Index("idx_memory_proposals_scope_status", "namespace", "project", "status"),
 )
 
 
@@ -132,6 +149,73 @@ class MemoryStore:
             for signature in candidates
         ]
 
+    async def add_proposal(self, proposal: Proposal) -> None:
+        async with self.engine.begin() as conn:
+            await conn.execute(memory_proposals.insert().values(**_proposal_to_row(proposal)))
+
+    async def raise_proposal(self, proposal: Proposal) -> Proposal:
+        """Add a pending Proposal, or add its reason to the pending one for the same change.
+
+        A change is the same when the scope, action and Signature ids match. On
+        Postgres the Signatures' rows are locked, so two Proposals for one change
+        raised at once can't both be added. SQLite has no row locks: there the
+        second of two simultaneous calls may fail with "database is locked".
+        """
+        signature_ids = json.dumps(proposal.signature_ids)
+        async with self.engine.begin() as conn:
+            await conn.execute(
+                select(memory_signatures.c.id)
+                .where(memory_signatures.c.id.in_(proposal.signature_ids))
+                .with_for_update()
+            )
+            row = (
+                (
+                    await conn.execute(
+                        select(memory_proposals).where(
+                            memory_proposals.c.namespace == proposal.namespace,
+                            memory_proposals.c.project == proposal.project,
+                            memory_proposals.c.action == proposal.action,
+                            memory_proposals.c.signature_ids == signature_ids,
+                            memory_proposals.c.status == "pending",
+                        )
+                    )
+                )
+                .mappings()
+                .fetchone()
+            )
+            if row is None:
+                await conn.execute(memory_proposals.insert().values(**_proposal_to_row(proposal)))
+                return proposal
+            pending = _proposal_from_row(row)
+            pending.reason = f"{pending.reason}\n{proposal.reason}"
+            await conn.execute(
+                memory_proposals.update()
+                .where(memory_proposals.c.id == pending.id)
+                .values(reason=pending.reason)
+            )
+            return pending
+
+    async def pending_proposals(self, scope: MemoryScope) -> list[Proposal]:
+        """Pending Proposals in one project, oldest first."""
+        stmt = (
+            select(memory_proposals)
+            .where(
+                memory_proposals.c.namespace == scope.namespace,
+                memory_proposals.c.project == scope.project,
+                memory_proposals.c.status == "pending",
+            )
+            .order_by(memory_proposals.c.created_at)
+        )
+        async with self.engine.connect() as conn:
+            rows = (await conn.execute(stmt)).mappings().fetchall()
+        return [_proposal_from_row(row) for row in rows]
+
+    async def get_proposal(self, proposal_id: str) -> Proposal | None:
+        stmt = select(memory_proposals).where(memory_proposals.c.id == proposal_id)
+        async with self.engine.connect() as conn:
+            row = (await conn.execute(stmt)).mappings().fetchone()
+        return _proposal_from_row(row) if row else None
+
     def _has_ref_to(self, report_id: str) -> Any:
         if self._is_sqlite:
             refs = func.json_each(memory_signatures.c.refs).table_valued("value")
@@ -194,6 +278,38 @@ def _from_row(row: Any) -> Signature:
         notes=[Note.model_validate(note) for note in json.loads(row["notes"])],
         created_at=datetime.fromisoformat(row["created_at"]),
         last_seen_at=datetime.fromisoformat(row["last_seen_at"]),
+    )
+
+
+def _proposal_to_row(proposal: Proposal) -> dict[str, Any]:
+    return {
+        "id": proposal.id,
+        "namespace": proposal.namespace,
+        "project": proposal.project,
+        "action": proposal.action,
+        "signature_ids": json.dumps(proposal.signature_ids),
+        "reason": proposal.reason,
+        "raised_by_report": proposal.raised_by_report,
+        "status": proposal.status,
+        "created_at": proposal.created_at.isoformat(),
+        "decided_by": proposal.decided_by,
+        "decided_at": proposal.decided_at.isoformat() if proposal.decided_at else None,
+    }
+
+
+def _proposal_from_row(row: Any) -> Proposal:
+    return Proposal(
+        id=row["id"],
+        namespace=row["namespace"],
+        project=row["project"],
+        action=row["action"],
+        signature_ids=json.loads(row["signature_ids"]),
+        reason=row["reason"],
+        raised_by_report=row["raised_by_report"],
+        status=row["status"],
+        created_at=datetime.fromisoformat(row["created_at"]),
+        decided_by=row["decided_by"],
+        decided_at=datetime.fromisoformat(row["decided_at"]) if row["decided_at"] else None,
     )
 
 

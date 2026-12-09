@@ -11,11 +11,13 @@ from common.memory.middleware import MemoryMiddleware
 from common.memory.models import (
     MemoryScope,
     Note,
+    Proposal,
     Ref,
     Remediation,
     Signature,
     SignatureDraft,
 )
+from common.memory.proposals import ProposalRefused, propose_stale
 from common.memory.recording import record_outcome
 from common.memory.retrieval import (
     HitRemediation,
@@ -34,6 +36,8 @@ __all__ = [
     "MemoryScope",
     "MemoryStore",
     "Note",
+    "Proposal",
+    "ProposalRefused",
     "Ref",
     "Remediation",
     "SearchHit",
@@ -41,6 +45,7 @@ __all__ = [
     "SignatureDraft",
     "SymptomQuery",
     "SymptomWeights",
+    "propose_stale",
     "rank_by_symptoms",
     "record_outcome",
     "search_by_symptoms",

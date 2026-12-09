@@ -13,6 +13,8 @@ RemediationResult = Literal["unknown", "worked", "didnt_work"]
 OutcomeKind = Literal[
     "remediation_applied", "remediation_dismissed", "cause_confirmed", "cause_marked_wrong"
 ]
+ProposalAction = Literal["merge", "stale"]
+ProposalStatus = Literal["pending", "approved", "declined"]
 
 
 class MemoryScope(BaseModel):
@@ -75,3 +77,19 @@ class Signature(SignatureDraft):
     notes: list[Note] = Field(default_factory=list)
     created_at: datetime
     last_seen_at: datetime
+
+
+class Proposal(BaseModel):
+    """A change to memory an agent suggests; an engineer approves or declines it."""
+
+    id: str
+    namespace: str
+    project: str
+    action: ProposalAction
+    signature_ids: list[str]  # merge: [keep, *absorb]; stale: [target]
+    reason: str
+    raised_by_report: str | None
+    status: ProposalStatus = "pending"
+    created_at: datetime
+    decided_by: str | None = None
+    decided_at: datetime | None = None

@@ -53,14 +53,15 @@ def get_embedder() -> Embedder | None:
 
 
 def memory_investigation_middleware() -> list[Callable[[AlertScope, str], AgentMiddleware]]:
-    """Per-Investigation middleware giving the RCA agent memory search, bound to its project."""
+    """Per-Investigation middleware giving the RCA agent memory tools, bound to its project."""
     if not settings.memory_enabled:
         return []
 
-    def build(scope: AlertScope, _report_id: str) -> AgentMiddleware:
+    def build(scope: AlertScope, report_id: str) -> AgentMiddleware:
         return MemoryMiddleware(
             get_memory_store(),
             MemoryScope(namespace=scope.namespace, project=scope.project),
+            report_id=report_id,
             kind=KIND,
             top_k=settings.memory_top_k,
             embedder=get_embedder(),
