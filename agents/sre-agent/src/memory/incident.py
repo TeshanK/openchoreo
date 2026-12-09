@@ -3,6 +3,7 @@
 
 """Converter: a stored RCA report and an engineer Outcome on it -> a Signature draft."""
 
+import re
 from datetime import datetime
 from typing import Any
 
@@ -26,6 +27,8 @@ _MANUAL_ALERT_ID_PREFIX = "manual-"
 _KEY_LOG_LEVELS = (LogLevel.ERROR, LogLevel.WARN)
 _MAX_KEY_LOG_LINES = 5
 _MAX_EVIDENCE = 5
+# The portal's entity-link tags, which the model also writes into structured fields.
+_ENTITY_TAG = re.compile(r"^<(?:comp|proj|env|ns|resource):([^<>]+)>$")
 
 
 def remediation_outcome(
@@ -48,9 +51,9 @@ def remediation_outcome(
     manual = stored["alertId"].startswith(_MANUAL_ALERT_ID_PREFIX)
     alert = report.alert_context
     top_cause = report.result.root_causes[0]
-    origins = list(dict.fromkeys(f.component for f in top_cause.supporting_findings))
+    origins = list(dict.fromkeys(_entity_name(f.component) for f in top_cause.supporting_findings))
 
-    keys = {ALERTING_COMPONENT_KEY: alert.component}
+    keys = {ALERTING_COMPONENT_KEY: _entity_name(alert.component)}
     if not manual:
         keys[ALERT_RULE_KEY] = alert.alert_name
 
@@ -83,6 +86,12 @@ def remediation_outcome(
         at=at,
     )
     return draft, ref
+
+
+def _entity_name(value: str) -> str:
+    """`orders-api` from `<comp:orders-api>`; an untagged name as it is."""
+    match = _ENTITY_TAG.match(value.strip())
+    return match.group(1) if match else value
 
 
 def _symptom_text(report: RCAReport, top_cause: RootCause, *, manual: bool) -> str:

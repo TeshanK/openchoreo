@@ -182,3 +182,30 @@ def test_an_action_that_is_not_applied_or_dismissed_gives_nothing():
     stored = _stored(_report(), actions=[make_remediation_action(status=ActionStatus.REVISED)])
 
     assert remediation_outcome(stored, 0, by="alice", at=AT) is None
+
+
+def test_entity_link_tags_are_stripped_from_origins_and_the_alerting_component():
+    # The RCA model writes the portal's entity-link tags even in structured fields.
+    report = _report(
+        alert_context=make_alert_context(
+            alert_name="High error rate", component="<comp:orders-api>"
+        ),
+        result=make_root_cause_identified(
+            root_causes=[
+                make_root_cause(
+                    summary="orders-db hit its connection limit",
+                    supporting_findings=[
+                        make_finding(component="<resource:orders-db>"),
+                        make_finding(component="<comp:orders-api>"),
+                        make_finding(component="orders-api"),
+                    ],
+                )
+            ]
+        ),
+    )
+
+    draft, _ = remediation_outcome(_stored(report), 0, by="alice", at=AT)
+
+    assert draft.origins == ["orders-db", "orders-api"]
+    assert draft.keys["alerting_component"] == "orders-api"
+    assert draft.cause_text == "orders-db hit its connection limit (Origin: orders-db, orders-api)"
