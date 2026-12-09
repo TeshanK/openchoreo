@@ -1,7 +1,7 @@
 # Copyright 2026 The OpenChoreo Authors
 # SPDX-License-Identifier: Apache-2.0
 
-"""search_by_symptoms ranked by structured boosts (no embeddings yet)."""
+"""search_by_symptoms: semantic similarity plus structured boosts, or boosts alone."""
 
 from datetime import UTC, datetime, timedelta
 
@@ -13,8 +13,11 @@ from common.memory import (
     Remediation,
     Signature,
     SymptomQuery,
+    SymptomWeights,
     search_by_symptoms,
 )
+from common.memory.retrieval import SEMANTIC_FLOOR
+from tests.factories import FakeEmbedder
 
 AT = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
 SHOP = MemoryScope(namespace="ns", project="shop")
@@ -58,8 +61,8 @@ def store(memory_store):
     return memory_store
 
 
-async def _ids(store, query: SymptomQuery, scope: MemoryScope = SHOP) -> list[str]:
-    hits = await search_by_symptoms(store, scope, "incident", query)
+async def _ids(store, query: SymptomQuery, scope: MemoryScope = SHOP, embedder=None) -> list[str]:
+    hits = await search_by_symptoms(store, scope, "incident", query, embedder=embedder)
     return [sig_id for hit in hits for sig_id in hit.signature_ids]
 
 
@@ -202,3 +205,136 @@ async def test_hit_format(store):
         ],
         "report_ids": ["report-1", "report-2"],
     }
+
+
+# ------------------------------------------------------------------ semantic
+
+QUERY = "checkout fails: cannot reach the orders database"
+# Unit vectors whose cosine with QUERY_VECTOR is the second name's number.
+QUERY_VECTOR = [1.0, 0.0]
+SIM_90 = [0.9, 0.43589]
+SIM_80 = [0.8, 0.6]
+SIM_40 = [0.4, 0.91652]
+SIM_30 = [0.3, 0.95394]
+
+
+@pytest.fixture
+def embedder():
+    return FakeEmbedder({QUERY: QUERY_VECTOR})
+
+
+def _embedded(sig_id: str, vector: list[float], **overrides) -> Signature:
+    return _signature(
+        sig_id, **{"symptom_embedding": vector, "embedding_model": "fake-model", **overrides}
+    )
+
+
+async def test_a_semantic_match_beats_boosts(store, embedder):
+    await store.add(_embedded("similar", SIM_90))
+    await store.add(
+        _embedded(
+            "boosted",
+            SIM_40,
+            origins=["orders-db"],
+            keys={"alert_rule": "High error rate", "alerting_component": "orders-db"},
+        )
+    )
+
+    query = SymptomQuery(symptoms=QUERY, component="orders-db", alert="High error rate")
+
+    assert await _ids(store, query, embedder=embedder) == ["similar", "boosted"]
+
+
+async def test_a_strong_symptom_match_from_another_alerting_component_still_returns(
+    store, embedder
+):
+    await store.add(
+        _embedded(
+            "elsewhere",
+            SIM_80,
+            origins=["payments-db"],
+            keys={"alert_rule": "Latency SLO", "alerting_component": "payments-api"},
+        )
+    )
+
+    query = SymptomQuery(symptoms=QUERY, component="orders-api", alert="High error rate")
+
+    assert await _ids(store, query, embedder=embedder) == ["elsewhere"]
+
+
+async def test_a_semantic_match_below_the_floor_is_not_returned_even_with_boosts(store, embedder):
+    await store.add(
+        _embedded(
+            "weak",
+            SIM_30,
+            origins=["orders-db"],
+            keys={"alert_rule": "High error rate", "alerting_component": "orders-db"},
+            cause_verdict="correct",
+            remediation_result="worked",
+        )
+    )
+
+    query = SymptomQuery(symptoms=QUERY, component="orders-db", alert="High error rate")
+
+    assert await _ids(store, query, embedder=embedder) == []
+
+
+async def test_the_semantic_score_is_the_similarity_plus_the_boosts(store, embedder):
+    await store.add(_embedded("db", SIM_80, origins=["orders-db"], cause_verdict="correct"))
+
+    [hit] = await search_by_symptoms(
+        store,
+        SHOP,
+        "incident",
+        SymptomQuery(symptoms=QUERY, component="orders-db"),
+        embedder=embedder,
+    )
+
+    assert hit.score == pytest.approx(0.95)
+
+
+async def test_embeddings_from_another_model_are_ranked_by_structured_keys(store, embedder):
+    await store.add(_embedded("other-model", SIM_90, embedding_model="old-model"))
+    await store.add(
+        _embedded("other-model-keyed", SIM_90, embedding_model="old-model", origins=["orders-db"])
+    )
+
+    query = SymptomQuery(symptoms=QUERY, component="orders-db")
+
+    assert await _ids(store, query, embedder=embedder) == ["other-model-keyed"]
+
+
+async def test_a_signature_without_an_embedding_is_ranked_by_structured_keys(store, embedder):
+    await store.add(_embedded("similar", SIM_90))
+    await store.add(_signature("unembedded", origins=["orders-db"]))
+    await store.add(_signature("unembedded-unkeyed"))
+
+    query = SymptomQuery(symptoms=QUERY, component="orders-db")
+
+    assert await _ids(store, query, embedder=embedder) == ["similar", "unembedded"]
+
+
+@pytest.mark.parametrize("reason", ["no-embedder", "embedding-fails", "no-text"])
+async def test_structured_fallback(store, reason):
+    await store.add(_embedded("similar-unkeyed", SIM_90))
+    await store.add(_embedded("keyed", SIM_30, origins=["orders-db"]))
+
+    query = SymptomQuery(symptoms="" if reason == "no-text" else QUERY, component="orders-db")
+    search_embedder = (
+        None
+        if reason == "no-embedder"
+        else FakeEmbedder({QUERY: QUERY_VECTOR}, fail=reason == "embedding-fails")
+    )
+
+    assert await _ids(store, query, embedder=search_embedder) == ["keyed"]
+
+
+def test_starting_weights_and_floor_are_those_of_the_mvp_doc():
+    assert SEMANTIC_FLOOR == 0.35
+    assert SymptomWeights() == SymptomWeights(
+        origin=0.10,
+        alerting_component=0.05,
+        same_alert=0.05,
+        cause_correct=0.05,
+        remediation_worked=0.05,
+    )

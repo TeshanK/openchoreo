@@ -11,7 +11,7 @@ from typing import Any
 from langchain.agents.middleware import AgentMiddleware
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from common.memory import MemoryMiddleware, MemoryScope, MemoryStore, record_outcome
+from common.memory import Embedder, MemoryMiddleware, MemoryScope, MemoryStore, record_outcome
 from src.config import settings
 from src.helpers import AlertScope
 from src.memory.incident import KIND, remediation_outcome
@@ -19,6 +19,7 @@ from src.memory.incident import KIND, remediation_outcome
 logger = logging.getLogger(__name__)
 
 _store: MemoryStore | None = None
+_embedder: Embedder | None = None
 
 
 def get_memory_store() -> MemoryStore:
@@ -34,6 +35,23 @@ def get_memory_store() -> MemoryStore:
     return _store
 
 
+def get_embedder() -> Embedder | None:
+    """The symptom embedder, or None when no embedding model is configured."""
+    global _embedder
+    if not settings.memory_embedding_model:
+        return None
+    if _embedder is None:
+        from src.memory import embedder
+
+        try:
+            _embedder = embedder.openai_compatible_embedder()
+        except Exception:
+            # A bad embedding config must not fail Investigations or report updates.
+            logger.exception("Could not build the memory embedder; searching by structured keys")
+            return None
+    return _embedder
+
+
 def memory_investigation_middleware() -> list[Callable[[AlertScope, str], AgentMiddleware]]:
     """Per-Investigation middleware giving the RCA agent memory search, bound to its project."""
     if not settings.memory_enabled:
@@ -45,6 +63,7 @@ def memory_investigation_middleware() -> list[Callable[[AlertScope, str], AgentM
             MemoryScope(namespace=scope.namespace, project=scope.project),
             kind=KIND,
             top_k=settings.memory_top_k,
+            embedder=get_embedder(),
         )
 
     return [build]
@@ -69,7 +88,7 @@ async def record_action_outcomes(
             outcome = remediation_outcome(stored, index, by=by, at=at)
             if outcome is None:
                 continue
-            signature = await record_outcome(get_memory_store(), *outcome)
+            signature = await record_outcome(get_memory_store(), *outcome, embedder=get_embedder())
             logger.info(
                 "Recorded Signature %s from report %s action %d",
                 signature.id,

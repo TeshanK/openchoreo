@@ -105,6 +105,33 @@ class MemoryStore:
             rows = (await conn.execute(stmt)).mappings().fetchall()
         return [_from_row(row) for row in rows]
 
+    async def symptom_similarities(
+        self,
+        scope: MemoryScope,
+        kind: str,
+        query_vector: list[float] | None,
+        embedding_model: str | None,
+    ) -> list[tuple[Signature, float | None]]:
+        """Current Signatures of one kind in one project, each with its raw symptom similarity.
+
+        The similarity is the cosine between the query vector and the Signature's
+        symptom embedding, or None when either is missing or the embedding came
+        from another model or has another size. Ranking is left to the caller.
+        """
+        candidates = await self.candidates(scope, kind)
+        if query_vector is None:
+            return [(signature, None) for signature in candidates]
+        query = np.asarray(query_vector, dtype=np.float32)
+        return [
+            (
+                signature,
+                _cosine(query, signature.symptom_embedding)
+                if signature.embedding_model == embedding_model
+                else None,
+            )
+            for signature in candidates
+        ]
+
     def _has_ref_to(self, report_id: str) -> Any:
         if self._is_sqlite:
             refs = func.json_each(memory_signatures.c.refs).table_valued("value")
@@ -172,6 +199,17 @@ def _from_row(row: Any) -> Signature:
 
 def _vector_to_blob(vector: list[float] | None) -> bytes | None:
     return None if vector is None else np.asarray(vector, dtype=np.float32).tobytes()
+
+
+def _cosine(query: np.ndarray, vector: list[float] | None) -> float | None:
+    """Cosine similarity, or None when the vectors can't be compared."""
+    if vector is None:
+        return None
+    other = np.asarray(vector, dtype=np.float32)
+    if other.shape != query.shape:
+        return None
+    norms = float(np.linalg.norm(query) * np.linalg.norm(other))
+    return float(np.dot(query, other) / norms) if norms else 0.0
 
 
 def _blob_to_vector(blob: bytes | None) -> list[float] | None:

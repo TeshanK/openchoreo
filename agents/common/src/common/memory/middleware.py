@@ -11,6 +11,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.tools import BaseTool, StructuredTool
 from pydantic import Field
 
+from common.memory.embeddings import Embedder
 from common.memory.models import MemoryScope
 from common.memory.retrieval import SymptomQuery, search_by_symptoms
 from common.memory.store import MemoryStore
@@ -26,13 +27,21 @@ _HINTS_NOTE = (
 class MemoryMiddleware(AgentMiddleware):
     """Registers the memory search tools. Never records: only engineer Outcomes do."""
 
-    def __init__(self, store: MemoryStore, scope: MemoryScope, *, kind: str, top_k: int) -> None:
+    def __init__(
+        self,
+        store: MemoryStore,
+        scope: MemoryScope,
+        *,
+        kind: str,
+        top_k: int,
+        embedder: Embedder | None = None,
+    ) -> None:
         super().__init__()
-        self.tools: list[BaseTool] = [_search_by_symptoms_tool(store, scope, kind, top_k)]
+        self.tools: list[BaseTool] = [_search_by_symptoms_tool(store, scope, kind, top_k, embedder)]
 
 
 def _search_by_symptoms_tool(
-    store: MemoryStore, scope: MemoryScope, kind: str, top_k: int
+    store: MemoryStore, scope: MemoryScope, kind: str, top_k: int, embedder: Embedder | None
 ) -> BaseTool:
     async def search(
         symptoms: Annotated[
@@ -51,6 +60,7 @@ def _search_by_symptoms_tool(
             kind,
             SymptomQuery(symptoms=symptoms, component=component, alert=alert),
             top_k=top_k,
+            embedder=embedder,
         )
         logger.info("search_by_symptoms returned %d hints", len(hits))
         return json.dumps(

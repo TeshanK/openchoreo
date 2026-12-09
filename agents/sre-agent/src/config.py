@@ -46,6 +46,10 @@ class Settings(CommonSettings):
     memory_record: bool = True
     memory_db_url: str = ""  # empty: the report DB
     memory_top_k: int = 3
+    # Symptom embeddings for semantic search; an OpenAI-compatible embeddings endpoint.
+    memory_embedding_model: str = ""  # empty: structured search only
+    memory_embedding_api_key: str = ""  # empty: rca_llm_api_key
+    memory_embedding_base_url: str = ""  # empty: rca_llm_base_url
 
     @model_validator(mode="after")
     def _validate_backend_config(self) -> Settings:

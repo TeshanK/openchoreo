@@ -139,3 +139,22 @@ def make_remediation_result(**overrides: Any) -> RemediationResult:
     }
     defaults.update(overrides)
     return RemediationResult(**defaults)
+
+
+class FakeEmbedder:
+    """An Embedder giving a text the vector of the first key it contains; otherwise zeros."""
+
+    def __init__(
+        self, vectors: dict[str, list[float]], model: str = "fake-model", *, fail: bool = False
+    ) -> None:
+        self.vectors = vectors
+        self.model = model
+        self.fail = fail
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        if self.fail:
+            raise RuntimeError("embedding service down")
+        return [
+            next((v for key, v in self.vectors.items() if key in text), [0.0, 0.0])
+            for text in texts
+        ]

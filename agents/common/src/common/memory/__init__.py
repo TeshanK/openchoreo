@@ -6,6 +6,7 @@
 Needs the optional `memory` extra (`common[memory]`).
 """
 
+from common.memory.embeddings import Embedder
 from common.memory.middleware import MemoryMiddleware
 from common.memory.models import (
     MemoryScope,
@@ -21,11 +22,13 @@ from common.memory.retrieval import (
     SearchHit,
     SymptomQuery,
     SymptomWeights,
+    rank_by_symptoms,
     search_by_symptoms,
 )
 from common.memory.store import MemoryStore
 
 __all__ = [
+    "Embedder",
     "HitRemediation",
     "MemoryMiddleware",
     "MemoryScope",
@@ -38,6 +41,7 @@ __all__ = [
     "SignatureDraft",
     "SymptomQuery",
     "SymptomWeights",
+    "rank_by_symptoms",
     "record_outcome",
     "search_by_symptoms",
 ]

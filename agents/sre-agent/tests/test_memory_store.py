@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from common.memory import Ref, Remediation, Signature
+from common.memory import MemoryScope, Ref, Remediation, Signature
 
 AT = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
 
@@ -84,3 +84,53 @@ async def test_signatures_are_found_by_report_id(store):
     found = await store.by_report("report-2")
 
     assert [s.id for s in found] == ["sig-2"]
+
+
+async def test_symptom_similarities_are_cosine_against_same_model_embeddings(store):
+    await store.add(_signature(id="same", symptom_embedding=[0.8, 0.6], embedding_model="model-a"))
+    await store.add(
+        _signature(id="other-model", symptom_embedding=[1.0, 0.0], embedding_model="model-b")
+    )
+    await store.add(_signature(id="no-embedding"))
+    await store.add(
+        _signature(id="other-size", symptom_embedding=[1.0, 0.0, 0.0], embedding_model="model-a")
+    )
+
+    similarities = await store.symptom_similarities(
+        MemoryScope(namespace="ns", project="shop"), "incident", [1.0, 0.0], "model-a"
+    )
+
+    assert {s.id: sim for s, sim in similarities} == {
+        "same": pytest.approx(0.8),
+        "other-model": None,
+        "no-embedding": None,
+        "other-size": None,
+    }
+
+
+async def test_symptom_similarities_without_a_query_vector_are_all_none(store):
+    await store.add(_signature(id="sig", symptom_embedding=[1.0, 0.0], embedding_model="m"))
+
+    similarities = await store.symptom_similarities(
+        MemoryScope(namespace="ns", project="shop"), "incident", None, None
+    )
+
+    assert [(s.id, sim) for s, sim in similarities] == [("sig", None)]
+
+
+async def test_symptom_similarities_cover_only_current_signatures_in_the_project(store):
+    for sig_id, overrides in {
+        "here": {},
+        "other-project": {"project": "billing"},
+        "stale": {"stale": True},
+        "other-kind": {"kind": "build"},
+    }.items():
+        await store.add(
+            _signature(id=sig_id, symptom_embedding=[1.0, 0.0], embedding_model="m", **overrides)
+        )
+
+    similarities = await store.symptom_similarities(
+        MemoryScope(namespace="ns", project="shop"), "incident", [1.0, 0.0], "m"
+    )
+
+    assert [(s.id, sim) for s, sim in similarities] == [("here", pytest.approx(1.0))]

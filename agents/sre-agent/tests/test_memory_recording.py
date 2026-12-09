@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 import pytest
 
 from common.memory import Ref, Remediation, SignatureDraft, record_outcome
+from tests.factories import FakeEmbedder
 
 AT = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
 
@@ -64,3 +65,32 @@ async def test_every_outcome_starts_its_own_signature(store):
 
     assert first.id != second.id
     assert [s.id for s in await store.by_report("report-2")] == [second.id]
+
+
+async def test_the_symptom_text_is_embedded_with_its_model(store):
+    embedder = FakeEmbedder({"500s from orders-api": [0.6, 0.8]}, model="text-embedding-x")
+
+    recorded = await record_outcome(store, _draft(), _ref(), embedder=embedder)
+
+    stored = await store.get(recorded.id)
+    assert stored.symptom_embedding == pytest.approx([0.6, 0.8])
+    assert stored.embedding_model == "text-embedding-x"
+
+
+async def test_without_an_embedder_the_signature_has_no_embedding(store):
+    recorded = await record_outcome(store, _draft(), _ref())
+
+    stored = await store.get(recorded.id)
+    assert stored.symptom_embedding is None
+    assert stored.embedding_model is None
+
+
+async def test_an_embedding_failure_records_the_signature_without_an_embedding(store):
+    embedder = FakeEmbedder({}, fail=True)
+
+    recorded = await record_outcome(store, _draft(), _ref(), embedder=embedder)
+
+    stored = await store.get(recorded.id)
+    assert stored is not None
+    assert stored.symptom_embedding is None
+    assert stored.embedding_model is None
