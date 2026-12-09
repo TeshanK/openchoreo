@@ -15,6 +15,7 @@ from src.clients import MCPClient, get_model, get_report_backend
 from src.extensions import read_extensions
 from src.config import settings
 from src.logging_config import setup_logging
+from src.memory.service import get_memory_store
 from src.mcp_server import drain_background_tasks, make_mcp_app, mcp_server
 
 load_dotenv()
@@ -47,6 +48,14 @@ async def lifespan(_app: FastAPI):
     except Exception as e:
         logger.error("Report backend initialization failed: %s", e)
         raise RuntimeError(f"Report backend initialization failed: {e}") from e
+
+    if settings.memory_enabled:
+        logger.info("Initializing memory store...")
+        try:
+            await get_memory_store().initialize()
+        except Exception as e:
+            logger.error("Memory store initialization failed: %s", e)
+            raise RuntimeError(f"Memory store initialization failed: {e}") from e
 
     logger.info("Testing OAuth2 token endpoint...")
     try:

@@ -41,6 +41,11 @@ class Settings(CommonSettings):
     analysis_timeout_seconds: int = 1500
     remed_agent: bool = False
 
+    # Incident memory: search_by_symptoms during Investigations, recording from Outcomes.
+    memory_enabled: bool = False
+    memory_record: bool = True
+    memory_db_url: str = ""  # empty: the report DB
+    memory_top_k: int = 3
 
     @model_validator(mode="after")
     def _validate_backend_config(self) -> Settings:

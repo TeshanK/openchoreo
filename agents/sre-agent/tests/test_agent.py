@@ -5,6 +5,7 @@
 (``run_analysis``, ``stream_chat``). The LLM, MCP, and backend are mocked."""
 
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -14,10 +15,13 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import AIMessageChunk, ToolMessage
 
 import src.agent.agent as agent_module
+from common.memory import MemoryMiddleware, Ref, SignatureDraft, record_outcome
 from src.agent.agent import Agent, RCA_AGENT, REMED_AGENT, run_analysis, stream_chat
 from src.agent.middleware import LoggingMiddleware
 from src.agent.tool_registry import TOOLS
+from src.config import settings
 from src.helpers import AlertScope
+from src.memory.service import memory_investigation_middleware
 from src.models import RCAReport
 from tests.factories import make_rca_report, make_remediation_result
 
@@ -360,3 +364,67 @@ async def test_stream_chat_streams_list_content_and_skips_tool_messages():
 
     assert events[-1]["type"] == "done"
     assert events[-1]["message"] == "Hello"
+
+
+# ----------------------------------------------------------- incident memory
+
+
+@pytest.mark.asyncio
+async def test_the_rca_agent_has_no_memory_middleware_when_memory_is_off():
+    captured = {}
+
+    def fake_create_agent(**kwargs):
+        captured.update(kwargs)
+        return MagicMock()
+
+    with (
+        patch("src.agent.agent.create_agent", fake_create_agent),
+        patch("src.agent.agent.render", lambda *a, **k: "PROMPT"),
+        patch("src.agent.agent.MCPClient") as mcp_client,
+    ):
+        mcp_client.return_value.get_tools = AsyncMock(return_value=[])
+        await RCA_AGENT.create(auth=AUTH, context={"scope": SCOPE}, report_id="r1")
+
+    assert not [m for m in captured["middleware"] if isinstance(m, MemoryMiddleware)]
+    assert "search_by_symptoms" not in {
+        t.name for m in captured["middleware"] for t in getattr(m, "tools", [])
+    }
+
+
+def test_memory_off_gives_no_investigation_middleware(monkeypatch):
+    monkeypatch.setattr(settings, "memory_enabled", False)
+
+    assert memory_investigation_middleware() == []
+
+
+@pytest.mark.asyncio
+async def test_memory_on_binds_search_to_the_investigations_project(monkeypatch, memory_store):
+    monkeypatch.setattr(settings, "memory_enabled", True)
+    for project in ("p", "other"):
+        draft = SignatureDraft(
+            agent="sre-agent",
+            kind="incident",
+            namespace="ns",
+            project=project,
+            origins=["c"],
+            keys={"alerting_component": "c"},
+            symptom_text="s",
+            cause_text="x",
+        )
+        ref = Ref(
+            source="manual",
+            alert_id=None,
+            report_id=f"report-{project}",
+            outcome="remediation_applied",
+            by="u",
+            at=datetime(2026, 12, 1, tzinfo=UTC),
+        )
+        await record_outcome(memory_store, draft, ref)
+
+    with patch("src.memory.service.get_memory_store", return_value=memory_store):
+        [build] = memory_investigation_middleware()
+        middleware = build(SCOPE, "r1")
+    [search] = [t for t in middleware.tools if t.name == "search_by_symptoms"]
+    result = json.loads(await search.ainvoke({"symptoms": "s", "component": "c"}))
+
+    assert [h["report_ids"] for h in result["hints"]] == [["report-p"]]

@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Add your description here"
 requires-python = ">=3.14"
 dependencies = [
-    "common",
+    "common[memory]",
     "authlib>=1.6.8",
     "fastapi>=0.141.1",
     "httpx>=0.23.0",

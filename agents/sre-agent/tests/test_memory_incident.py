@@ -1,0 +1,184 @@
+# Copyright 2026 The OpenChoreo Authors
+# SPDX-License-Identifier: Apache-2.0
+
+"""Converter: a stored RCA report plus one of its actions becomes a Signature draft."""
+
+from datetime import UTC, datetime
+from typing import Any
+
+from common.memory import Remediation
+from src.memory.incident import remediation_outcome
+from src.models.rca_report import LogEvidence, LogLevel, LogLine, NoRootCauseIdentified
+from src.models.remediation_result import ActionStatus
+from tests.factories import (
+    make_alert_context,
+    make_finding,
+    make_rca_report,
+    make_remediation_action,
+    make_root_cause,
+    make_root_cause_identified,
+)
+
+AT = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+
+
+def _log(level: LogLevel, line: str) -> LogEvidence:
+    return LogEvidence(
+        log_lines=[LogLine(timestamp="2026-06-16T00:01:00+00:00", level=level, log=line)]
+    )
+
+
+def _report(**overrides: Any) -> dict[str, Any]:
+    defaults: dict[str, Any] = {
+        "alert_context": make_alert_context(
+            alert_id="llm-echo-of-the-alert-id",
+            alert_name="High error rate",
+            alert_description="5xx rate above 5%",
+            source_type="metric",
+            source_metric="http_errors_total",
+            component="orders-api",
+        ),
+        "result": make_root_cause_identified(
+            root_causes=[
+                make_root_cause(
+                    summary="orders-db hit its connection limit",
+                    analysis="Pool exhausted at peak.",
+                    supporting_findings=[
+                        make_finding(
+                            observation="DB refused connections",
+                            component="orders-db",
+                            evidence=_log(LogLevel.ERROR, "FATAL: too many clients already"),
+                        ),
+                        make_finding(
+                            observation="API logged pool timeouts",
+                            component="orders-api",
+                            evidence=_log(LogLevel.INFO, "request served"),
+                        ),
+                    ],
+                ),
+                make_root_cause(
+                    summary="A secondary cause",
+                    supporting_findings=[make_finding(component="cache")],
+                ),
+            ]
+        ),
+    }
+    defaults.update(overrides)
+    return make_rca_report(**defaults).model_dump()
+
+
+def _stored(report: dict[str, Any], *, alert_id: str = "observer-alert-7", actions=None):
+    report["result"]["recommendations"] = {
+        "recommended_actions": [
+            a.model_dump()
+            for a in (actions or [make_remediation_action(status=ActionStatus.APPLIED)])
+        ],
+        "observability_recommendations": [],
+    }
+    return {
+        "reportId": "report-1",
+        "alertId": alert_id,
+        "status": "completed",
+        "namespace": "ns",
+        "project": "shop",
+        "report": report,
+    }
+
+
+def test_an_applied_action_on_a_root_cause_identified_report_becomes_a_draft():
+    draft, ref = remediation_outcome(_stored(_report()), 0, by="alice", at=AT)
+
+    assert draft.agent == "sre-agent"
+    assert draft.kind == "incident"
+    assert (draft.namespace, draft.project) == ("ns", "shop")
+    assert draft.origins == ["orders-db", "orders-api"]
+    assert draft.keys == {"alert_rule": "High error rate", "alerting_component": "orders-api"}
+    assert draft.cause_text == "orders-db hit its connection limit (Origin: orders-db, orders-api)"
+    assert draft.remediation == Remediation(
+        action="Raise the memory limit to 512Mi",
+        target={
+            "target_kind": "ReleaseBinding",
+            "release_binding": "my-service-development",
+            "changed": "/spec/componentTypeEnvironmentConfigs/memoryLimit",
+        },
+        decision="applied",
+    )
+    assert draft.body["root_cause"] == {
+        "summary": "orders-db hit its connection limit",
+        "analysis": "Pool exhausted at peak.",
+    }
+    assert draft.body["evidence"] == ["DB refused connections", "API logged pool timeouts"]
+    assert ref.model_dump() == {
+        "source": "alert",
+        "alert_id": "observer-alert-7",
+        "report_id": "report-1",
+        "outcome": "remediation_applied",
+        "by": "alice",
+        "at": AT,
+    }
+
+
+def test_symptom_text_is_observations_only():
+    draft, _ = remediation_outcome(_stored(_report()), 0, by="alice", at=AT)
+
+    assert draft.symptom_text == (
+        "High error rate: 5xx rate above 5%\n"
+        "metric: http_errors_total\n"
+        "ERROR FATAL: too many clients already"
+    )
+
+
+def test_a_log_line_that_already_names_its_level_is_not_prefixed_again():
+    report = _report()
+    findings = report["result"]["root_causes"][0]["supporting_findings"]
+    findings[0]["evidence"]["log_lines"][0]["log"] = "ERROR invalid config: MAX_DB_CONNECTIONS=0"
+
+    draft, _ = remediation_outcome(_stored(report), 0, by="alice", at=AT)
+
+    assert draft.symptom_text.splitlines()[-1] == "ERROR invalid config: MAX_DB_CONNECTIONS=0"
+
+
+def test_a_dismissed_action_records_a_dismissed_remediation():
+    stored = _stored(
+        _report(), actions=[make_remediation_action(status=ActionStatus.DISMISSED, change=None)]
+    )
+
+    draft, ref = remediation_outcome(stored, 0, by="alice", at=AT)
+
+    assert draft.remediation == Remediation(
+        action="Raise the memory limit to 512Mi", target={}, decision="dismissed"
+    )
+    assert ref.outcome == "remediation_dismissed"
+
+
+def test_a_manual_rca_is_labelled_manual_without_an_alert_id():
+    report = _report(
+        alert_context=make_alert_context(
+            alert_id="manual-0123456789ab",
+            alert_name="manual-rca-trigger",
+            alert_description="Checkout is slow",
+            component="orders-api",
+        )
+    )
+
+    draft, ref = remediation_outcome(
+        _stored(report, alert_id="manual-0123456789ab"), 0, by="alice", at=AT
+    )
+
+    assert (ref.source, ref.alert_id) == ("manual", None)
+    assert draft.keys == {"alerting_component": "orders-api"}
+    assert draft.symptom_text.splitlines()[0] == "Checkout is slow"
+
+
+def test_other_results_give_nothing():
+    report = _report(
+        result=NoRootCauseIdentified(outcome="insufficient_data", explanation="No telemetry")
+    )
+
+    assert remediation_outcome(_stored(report), 0, by="alice", at=AT) is None
+
+
+def test_an_action_that_is_not_applied_or_dismissed_gives_nothing():
+    stored = _stored(_report(), actions=[make_remediation_action(status=ActionStatus.REVISED)])
+
+    assert remediation_outcome(stored, 0, by="alice", at=AT) is None

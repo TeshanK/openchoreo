@@ -40,6 +40,7 @@ from src.config import settings
 from src.extensions import apply_extensions
 from src.helpers import AlertScope
 from src.logging_config import request_id_context
+from src.memory.service import memory_investigation_middleware
 from src.models import ChatResponse, RCAReport
 from src.models.rca_report import RootCauseIdentified
 from src.models.remediation_result import RemediationResult
@@ -169,6 +170,7 @@ RCA_AGENT = Agent(
     response_format=RCAReport,
     recursion_limit=200,
     use_summarization=True,
+    investigation_middleware=memory_investigation_middleware(),
 )
 
 REMED_AGENT = Agent(

@@ -1,0 +1,178 @@
+# Copyright 2026 The OpenChoreo Authors
+# SPDX-License-Identifier: Apache-2.0
+
+"""SQLAlchemy store for Signatures, on the agent's own engine (SQLite or Postgres)."""
+
+import json
+import logging
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from sqlalchemy import (
+    Boolean,
+    Column,
+    Index,
+    LargeBinary,
+    MetaData,
+    String,
+    Table,
+    Text,
+    cast,
+    exists,
+    func,
+    select,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from common.memory.models import MemoryScope, Note, Ref, Remediation, Signature
+
+logger = logging.getLogger(__name__)
+
+metadata = MetaData()
+
+memory_signatures = Table(
+    "memory_signatures",
+    metadata,
+    Column("id", String, primary_key=True),
+    Column("agent", String, nullable=False),
+    Column("kind", String, nullable=False),
+    Column("namespace", String, nullable=False),
+    Column("project", String, nullable=False),
+    Column("origins", Text, nullable=False),
+    Column("keys", Text, nullable=False),
+    Column("symptom_text", Text, nullable=False),
+    Column("symptom_embedding", LargeBinary, nullable=True),
+    Column("cause_text", Text, nullable=False),
+    Column("cause_embedding", LargeBinary, nullable=True),
+    Column("embedding_model", String, nullable=True),
+    Column("remediation", Text, nullable=True),
+    Column("cause_verdict", String, nullable=False),
+    Column("remediation_result", String, nullable=False),
+    Column("stale", Boolean, nullable=False),
+    Column("refs", Text, nullable=False),
+    Column("body", Text, nullable=False),
+    Column("notes", Text, nullable=False),
+    Column("created_at", String, nullable=False),
+    Column("last_seen_at", String, nullable=False),
+    Index("idx_memory_signatures_scope_kind", "namespace", "project", "kind"),
+)
+
+
+class MemoryStore:
+    def __init__(self, engine: AsyncEngine) -> None:
+        self.engine = engine
+        self._is_sqlite = engine.dialect.name == "sqlite"
+
+    async def initialize(self) -> None:
+        if self._is_sqlite and (db_path := str(self.engine.url.database or "")) not in (
+            "",
+            ":memory:",
+        ):
+            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+        async with self.engine.begin() as conn:
+            await conn.run_sync(metadata.create_all)
+        logger.info("Memory store initialized")
+
+    async def add(self, signature: Signature) -> None:
+        async with self.engine.begin() as conn:
+            await conn.execute(memory_signatures.insert().values(**_to_row(signature)))
+
+    async def get(self, signature_id: str) -> Signature | None:
+        stmt = select(memory_signatures).where(memory_signatures.c.id == signature_id)
+        async with self.engine.connect() as conn:
+            row = (await conn.execute(stmt)).mappings().fetchone()
+        return _from_row(row) if row else None
+
+    async def by_report(self, report_id: str) -> list[Signature]:
+        """Signatures with a Ref to this RCA report."""
+        stmt = select(memory_signatures).where(self._has_ref_to(report_id))
+        async with self.engine.connect() as conn:
+            rows = (await conn.execute(stmt)).mappings().fetchall()
+        return [_from_row(row) for row in rows]
+
+    async def candidates(self, scope: MemoryScope, kind: str) -> list[Signature]:
+        """Current (not Stale) Signatures of one kind in one project."""
+        stmt = select(memory_signatures).where(
+            memory_signatures.c.namespace == scope.namespace,
+            memory_signatures.c.project == scope.project,
+            memory_signatures.c.kind == kind,
+            memory_signatures.c.stale.is_(False),
+        )
+        async with self.engine.connect() as conn:
+            rows = (await conn.execute(stmt)).mappings().fetchall()
+        return [_from_row(row) for row in rows]
+
+    def _has_ref_to(self, report_id: str) -> Any:
+        if self._is_sqlite:
+            refs = func.json_each(memory_signatures.c.refs).table_valued("value")
+            return exists(
+                select(1)
+                .select_from(refs)
+                .where(func.json_extract(refs.c.value, "$.report_id") == report_id)
+            )
+        return cast(memory_signatures.c.refs, JSONB).contains([{"report_id": report_id}])
+
+
+def _to_row(signature: Signature) -> dict[str, Any]:
+    return {
+        "id": signature.id,
+        "agent": signature.agent,
+        "kind": signature.kind,
+        "namespace": signature.namespace,
+        "project": signature.project,
+        "origins": json.dumps(signature.origins),
+        "keys": json.dumps(signature.keys),
+        "symptom_text": signature.symptom_text,
+        "symptom_embedding": _vector_to_blob(signature.symptom_embedding),
+        "cause_text": signature.cause_text,
+        "cause_embedding": _vector_to_blob(signature.cause_embedding),
+        "embedding_model": signature.embedding_model,
+        "remediation": signature.remediation.model_dump_json() if signature.remediation else None,
+        "cause_verdict": signature.cause_verdict,
+        "remediation_result": signature.remediation_result,
+        "stale": signature.stale,
+        "refs": json.dumps([ref.model_dump(mode="json") for ref in signature.refs]),
+        "body": json.dumps(signature.body),
+        "notes": json.dumps([note.model_dump(mode="json") for note in signature.notes]),
+        "created_at": signature.created_at.isoformat(),
+        "last_seen_at": signature.last_seen_at.isoformat(),
+    }
+
+
+def _from_row(row: Any) -> Signature:
+    return Signature(
+        id=row["id"],
+        agent=row["agent"],
+        kind=row["kind"],
+        namespace=row["namespace"],
+        project=row["project"],
+        origins=json.loads(row["origins"]),
+        keys=json.loads(row["keys"]),
+        symptom_text=row["symptom_text"],
+        symptom_embedding=_blob_to_vector(row["symptom_embedding"]),
+        cause_text=row["cause_text"],
+        cause_embedding=_blob_to_vector(row["cause_embedding"]),
+        embedding_model=row["embedding_model"],
+        remediation=(
+            Remediation.model_validate_json(row["remediation"]) if row["remediation"] else None
+        ),
+        cause_verdict=row["cause_verdict"],
+        remediation_result=row["remediation_result"],
+        stale=row["stale"],
+        refs=[Ref.model_validate(ref) for ref in json.loads(row["refs"])],
+        body=json.loads(row["body"]),
+        notes=[Note.model_validate(note) for note in json.loads(row["notes"])],
+        created_at=datetime.fromisoformat(row["created_at"]),
+        last_seen_at=datetime.fromisoformat(row["last_seen_at"]),
+    )
+
+
+def _vector_to_blob(vector: list[float] | None) -> bytes | None:
+    return None if vector is None else np.asarray(vector, dtype=np.float32).tobytes()
+
+
+def _blob_to_vector(blob: bytes | None) -> list[float] | None:
+    return None if blob is None else np.frombuffer(blob, dtype=np.float32).tolist()

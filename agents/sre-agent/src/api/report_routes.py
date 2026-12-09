@@ -11,6 +11,7 @@ from common.auth.authz_models import SubjectContext
 from src.auth import auth, require_authn, require_reports_authz
 from src.clients import get_report_backend
 from src.helpers import resolve_project_scope, validate_time_range
+from src.memory.service import record_action_outcomes
 from src.models import BaseModel
 
 logger = logging.getLogger(__name__)
@@ -151,19 +152,27 @@ async def update_report(
         body.applied_indices,
         body.dismissed_indices,
     )
-    await _update_action_statuses(
+    changed = await _update_action_statuses(
         stored,
         applied=set(body.applied_indices),
         dismissed=set(body.dismissed_indices),
     )
+    # Each applied or dismissed action is a Remediation Outcome for incident memory.
+    await record_action_outcomes(stored, changed, by=_engineer(request))
     return {"status": "ok"}
+
+
+def _engineer(request: Request) -> str:
+    """Who gave the Outcome: the token's sub. Entitlement values can be groups, not a person."""
+    return getattr(request.state, "user_sub", "") or "unknown"
 
 
 async def _update_action_statuses(
     stored: dict[str, Any],
     applied: set[int],
     dismissed: set[int],
-) -> None:
+) -> list[int]:
+    """Set the requested statuses and save the report; returns the indices that changed."""
     report_backend = get_report_backend()
 
     actions = (
@@ -173,15 +182,15 @@ async def _update_action_statuses(
         .get("recommended_actions", [])
     )
 
-    changed = False
+    changed: list[int] = []
     for i, action in enumerate(actions):
         current = action.get("status")
         if i in applied and current == "revised":
             action["status"] = "applied"
-            changed = True
+            changed.append(i)
         elif i in dismissed and current in ("revised", "suggested"):
             action["status"] = "dismissed"
-            changed = True
+            changed.append(i)
 
     if changed:
         await report_backend.upsert_rca_report(
@@ -194,3 +203,4 @@ async def _update_action_statuses(
             environment_uid=stored.get("resource", {}).get("openchoreo.dev/environment-uid"),
             project_uid=stored.get("resource", {}).get("openchoreo.dev/project-uid"),
         )
+    return changed

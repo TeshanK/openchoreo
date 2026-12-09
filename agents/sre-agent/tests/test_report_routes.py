@@ -5,14 +5,19 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from common.auth.authz_models import Decision, SubjectContext
 from src.api.report_routes import router as report_router
 from src.auth import require_authn, require_reports_authz
+from src.config import settings
 from src.helpers import AlertScope
+from src.models.rca_report import NoRootCauseIdentified
+from src.models.remediation_result import ActionStatus
+from tests.factories import make_rca_report, make_remediation_action
 
 SCOPE = AlertScope(
     namespace="ns",
@@ -247,3 +252,121 @@ def test_update_noop_does_not_upsert(app):
 
     assert resp.status_code == 200
     backend.upsert_rca_report.assert_not_awaited()
+
+
+# ---------------------------------------------------- memory: recording Outcomes
+
+
+def _rca_doc(actions: list[ActionStatus], **report_overrides) -> dict:
+    report = make_rca_report(**report_overrides).model_dump()
+    report["result"]["recommendations"] = {
+        "recommended_actions": [
+            make_remediation_action(description=f"action {i}", status=status).model_dump()
+            for i, status in enumerate(actions)
+        ],
+        "observability_recommendations": [],
+    }
+    return _report_doc(report=report, resource={})
+
+
+@pytest.fixture
+def recording_store(monkeypatch, memory_store):
+    """Memory and recording on, with Outcomes recorded into an in-memory store."""
+    monkeypatch.setattr(settings, "memory_enabled", True)
+    monkeypatch.setattr(settings, "memory_record", True)
+    with patch("src.memory.service.get_memory_store", return_value=memory_store):
+        yield memory_store
+
+
+async def _put(app, doc: dict, body: dict):
+    backend = MagicMock()
+    backend.get_rca_report = AsyncMock(return_value=doc)
+    backend.upsert_rca_report = AsyncMock()
+    with patch("src.api.report_routes.get_report_backend", return_value=backend):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            resp = await client.put(f"{BASE}/r1", json=body)
+    return resp, backend
+
+
+async def test_applied_and_dismissed_actions_each_record_a_signature(app, recording_store):
+    doc = _rca_doc([ActionStatus.REVISED, ActionStatus.SUGGESTED])
+
+    resp, _ = await _put(app, doc, {"appliedIndices": [0], "dismissedIndices": [1]})
+
+    assert resp.status_code == 200
+    recorded = await recording_store.by_report("r1")
+    assert sorted((s.remediation.action, s.remediation.decision) for s in recorded) == [
+        ("action 0", "applied"),
+        ("action 1", "dismissed"),
+    ]
+    assert {(s.namespace, s.project) for s in recorded} == {("ns", "p")}
+
+
+async def test_the_signature_names_the_engineer_not_their_group(app, recording_store):
+    async def group_subject(request: Request):
+        # Real authn keeps the token's sub on request.state; entitlements may be groups.
+        request.state.user_sub = "user-123"
+        return SubjectContext(type="user", entitlementClaim="groups", entitlementValues=["admins"])
+
+    app.dependency_overrides[require_authn] = group_subject
+
+    await _put(app, _rca_doc([ActionStatus.REVISED]), {"appliedIndices": [0]})
+
+    [signature] = await recording_store.by_report("r1")
+    assert [ref.by for ref in signature.refs] == ["user-123"]
+
+
+async def test_only_actions_whose_status_changed_are_recorded(app, recording_store):
+    doc = _rca_doc([ActionStatus.APPLIED, ActionStatus.REVISED])
+
+    await _put(app, doc, {"appliedIndices": [0, 1]})
+
+    assert [s.remediation.action for s in await recording_store.by_report("r1")] == ["action 1"]
+
+
+async def test_a_report_without_an_identified_root_cause_records_nothing(app, recording_store):
+    doc = _rca_doc(
+        [ActionStatus.REVISED],
+        result=NoRootCauseIdentified(outcome="insufficient_data", explanation="No telemetry"),
+    )
+
+    resp, backend = await _put(app, doc, {"appliedIndices": [0]})
+
+    assert resp.status_code == 200
+    backend.upsert_rca_report.assert_awaited_once()
+    assert await recording_store.by_report("r1") == []
+
+
+async def test_the_update_succeeds_when_recording_fails(app, monkeypatch):
+    monkeypatch.setattr(settings, "memory_enabled", True)
+    monkeypatch.setattr(settings, "memory_record", True)
+    broken = MagicMock()
+    broken.add = AsyncMock(side_effect=RuntimeError("db down"))
+
+    with patch("src.memory.service.get_memory_store", return_value=broken):
+        resp, backend = await _put(app, _rca_doc([ActionStatus.REVISED]), {"appliedIndices": [0]})
+
+    assert resp.status_code == 200
+    backend.upsert_rca_report.assert_awaited_once()
+    broken.add.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("memory_enabled", "memory_record"),
+    [(False, True), (True, False)],
+    ids=["memory-off", "recording-off"],
+)
+async def test_memory_off_or_recording_off_leaves_the_update_unchanged(
+    app, monkeypatch, memory_enabled, memory_record
+):
+    monkeypatch.setattr(settings, "memory_enabled", memory_enabled)
+    monkeypatch.setattr(settings, "memory_record", memory_record)
+
+    with patch("src.memory.service.get_memory_store") as get_store:
+        resp, backend = await _put(app, _rca_doc([ActionStatus.REVISED]), {"appliedIndices": [0]})
+
+    assert resp.status_code == 200
+    backend.upsert_rca_report.assert_awaited_once()
+    get_store.assert_not_called()
