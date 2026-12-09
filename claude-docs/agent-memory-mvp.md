@@ -66,6 +66,7 @@ This slice (phases 1–2), updated in Linear for ADR 0002 on 2026-12-08:
 | [AGE-11](https://linear.app/agent-memory-oc/issue/AGE-11) Outcome matching and merge Proposals | AGE-9 |
 | [AGE-12](https://linear.app/agent-memory-oc/issue/AGE-12) `memory_hints` and prompt rules, with negative Hints | AGE-9 |
 | [AGE-13](https://linear.app/agent-memory-oc/issue/AGE-13) Cause Outcomes: confirm or mark a cause wrong; ruled-out results | AGE-11 |
+| [AGE-22](https://linear.app/agent-memory-oc/issue/AGE-22) Mark suggested actions done or dismissed from the portal (added 2026-12-09: only revised actions could give an Outcome) | AGE-6 |
 
 Later phases: AGE-14 (Remediation results and notes), AGE-16 (pgvector + Helm), AGE-10 (read REST/MCP), AGE-18 (decide Proposals), AGE-15, AGE-19 (portal assistant), AGE-20, AGE-21 (Backstage). AGE-17 was merged into AGE-13.
 

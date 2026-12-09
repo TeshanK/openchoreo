@@ -171,7 +171,7 @@ kubectl rollout restart deploy/coredns -n kube-system
 
 ## Error demo component
 
-A busybox worker that logs `ERROR ... failed to connect to database orders-db:5432` six times, then a `FATAL` line, exits 1 and crash-loops. It uses the busybox image the cluster already has, so nothing is pulled.
+A busybox worker that logs `ERROR ... failed to connect to database orders-db:5432` six times, then a final `ERROR` line, exits 1 and crash-loops. It uses the busybox image the cluster already has, so nothing is pulled.
 
 ```yaml
 apiVersion: openchoreo.dev/v1alpha1
@@ -209,7 +209,7 @@ spec:
           echo "ERROR failed to connect to database orders-db:5432: dial tcp: lookup orders-db: no such host (attempt $i/6)"
           sleep 5
         done
-        echo "FATAL could not reach orders-db after 6 attempts, exiting"
+        echo "ERROR could not reach orders-db after 6 attempts, exiting"
         exit 1
 ```
 
