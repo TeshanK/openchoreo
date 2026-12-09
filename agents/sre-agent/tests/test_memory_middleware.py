@@ -92,6 +92,36 @@ async def test_no_matching_signature_gives_no_hints(store):
     assert result["hints"] == []
 
 
+async def test_search_by_cause_returns_the_runs_projects_causes_with_their_remediations(store):
+    tool = _tool(store, "search_by_cause")
+
+    result = json.loads(
+        await tool.ainvoke({"cause": "connection limit reached", "origin": "orders-db"})
+    )
+
+    [hint] = result["hints"]
+    assert hint["signature_ids"] == ["shop-sig"]
+    assert hint["root_cause"] == "orders-db connection limit reached (orders-db)"
+    assert hint["remediations"] == [
+        {"action": "Raise max_connections", "decision": "applied", "result": "result unknown"}
+    ]
+    assert "never evidence" in result["note"]
+
+
+async def test_search_by_cause_takes_no_scope_from_the_model(store):
+    tool = _tool(store, "search_by_cause")
+
+    assert set(tool.args) == {"cause", "origin"}
+
+
+async def test_search_by_cause_in_another_project_sees_only_that_project(store):
+    tool = _tool(store, "search_by_cause", project="billing")
+
+    result = json.loads(await tool.ainvoke({"cause": "x", "origin": "orders-db"}))
+
+    assert [h["signature_ids"] for h in result["hints"]] == [["billing-sig"]]
+
+
 async def test_propose_stale_raises_a_pending_proposal_from_the_investigations_report(store):
     tool = _tool(store, "propose_stale")
 

@@ -14,7 +14,7 @@ from pydantic import Field
 from common.memory.embeddings import Embedder
 from common.memory.models import MemoryScope
 from common.memory.proposals import ProposalRefused, propose_stale
-from common.memory.retrieval import SymptomQuery, search_by_symptoms
+from common.memory.retrieval import CauseQuery, SymptomQuery, search_by_cause, search_by_symptoms
 from common.memory.store import MemoryStore
 
 logger = logging.getLogger(__name__)
@@ -41,6 +41,7 @@ class MemoryMiddleware(AgentMiddleware):
         super().__init__()
         self.tools = [
             _search_by_symptoms_tool(store, scope, kind, top_k, embedder),
+            _search_by_cause_tool(store, scope, kind, top_k, embedder),
             _propose_stale_tool(store, scope, kind, report_id),
         ]
 
@@ -79,6 +80,41 @@ def _search_by_symptoms_tool(
             "Search this project's incident memory for past failures with similar symptoms. "
             "Call it once you have seen the symptoms. Returns up to "
             f"{top_k} Hints with their root cause, Origin, Remediations and RCA report ids."
+        ),
+    )
+
+
+def _search_by_cause_tool(
+    store: MemoryStore, scope: MemoryScope, kind: str, top_k: int, embedder: Embedder | None
+) -> BaseTool:
+    async def search(
+        cause: Annotated[str, Field(description="Your candidate root cause, in your own words.")],
+        origin: Annotated[
+            str | None,
+            Field(description="Component or Resource where you think the cause lives."),
+        ] = None,
+    ) -> str:
+        hits = await search_by_cause(
+            store,
+            scope,
+            kind,
+            CauseQuery(cause=cause, origin=origin),
+            top_k=top_k,
+            embedder=embedder,
+        )
+        logger.info("search_by_cause returned %d hints", len(hits))
+        return json.dumps(
+            {"note": _HINTS_NOTE, "hints": [hit.model_dump(mode="json") for hit in hits]}
+        )
+
+    return StructuredTool.from_function(
+        coroutine=search,
+        name="search_by_cause",
+        description=(
+            "Search this project's incident memory for a candidate root cause. Call it once "
+            f"you have a hypothesis. Returns up to {top_k} Hints, one per past cause, each "
+            "listing the Remediations engineers applied or dismissed and whether they worked, "
+            "with RCA report ids. A Remediation that didn't work is a negative Hint."
         ),
     )
 

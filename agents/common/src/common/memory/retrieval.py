@@ -9,15 +9,19 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from common.memory.embeddings import Embedder, embed_or_none
+from common.memory.embeddings import Embedder, cosine, embed_or_none
 from common.memory.models import CauseVerdict, MemoryScope, Signature
 from common.memory.store import MemoryStore
 
 ALERT_RULE_KEY = "alert_rule"  # set only for alert-started reports
 ALERTING_COMPONENT_KEY = "alerting_component"
 
-# Least symptom similarity (cosine) for a Signature compared by embedding; to be tuned.
+# Least similarity (cosine) for a Signature compared by embedding, symptom or cause; to be tuned.
 SEMANTIC_FLOOR = 0.35
+# Least cause similarity (cosine) for two Signatures to count as the same cause. Differently
+# worded reports of one cause scored 0.78-0.85 with text-embedding-3-small, unrelated ones
+# at most 0.59 (6 Signatures, 2026-12-09); to be tuned.
+SAME_CAUSE_SIMILARITY = 0.75
 
 _RESULT_LABELS = {"unknown": "result unknown", "worked": "worked", "didnt_work": "didn't work"}
 
@@ -33,10 +37,22 @@ class SymptomWeights:
     remediation_worked: float = 0.05
 
 
+@dataclass(frozen=True)
+class CauseWeights:
+    """Starting weights; to be tuned on real data."""
+
+    origin: float = 0.10
+
+
 class SymptomQuery(BaseModel):
     symptoms: str = ""
     component: str | None = None
     alert: str | None = None  # alert rule name
+
+
+class CauseQuery(BaseModel):
+    cause: str = ""
+    origin: str | None = None  # component or Resource suspected to hold the cause
 
 
 class HitRemediation(BaseModel):
@@ -105,7 +121,7 @@ def rank_by_symptoms(
         is not None
     ]
     scored.sort(key=lambda pair: (pair[0], pair[1].last_seen_at), reverse=True)
-    return [_hit(signature, score) for score, signature in scored[:top_k]]
+    return [_hit([(score, signature)]) for score, signature in scored[:top_k]]
 
 
 def _symptom_score(
@@ -139,29 +155,114 @@ def _symptom_score(
     return score
 
 
-def _hit(signature: Signature, score: float) -> SearchHit:
+def _hit(members: list[tuple[float, Signature]]) -> SearchHit:
+    """One hit for Signatures with the same cause, best first.
+
+    The best gives the score, Cause verdict and texts; the hit lists every
+    Signature's Remediation, and each report once.
+    """
+    score, best = members[0]
+    signatures = [signature for _, signature in members]
+    refs = list({ref.report_id: ref for s in signatures for ref in s.refs}.values())
     return SearchHit(
-        signature_ids=[signature.id],
+        signature_ids=[s.id for s in signatures],
         score=round(score, 4),
-        cause_verdict=signature.cause_verdict,
+        cause_verdict=best.cause_verdict,
         reports={
-            "alert": sum(ref.source == "alert" for ref in signature.refs),
-            "manual": sum(ref.source == "manual" for ref in signature.refs),
+            "alert": sum(ref.source == "alert" for ref in refs),
+            "manual": sum(ref.source == "manual" for ref in refs),
         },
-        last_seen_at=signature.last_seen_at,
-        symptoms=signature.symptom_text,
-        root_cause=signature.cause_text,
-        origins=signature.origins,
-        remediations=(
-            [
-                HitRemediation(
-                    action=signature.remediation.action,
-                    decision=signature.remediation.decision,
-                    result=_RESULT_LABELS[signature.remediation_result],
-                )
-            ]
-            if signature.remediation
-            else []
-        ),
-        report_ids=[ref.report_id for ref in signature.refs],
+        last_seen_at=max(s.last_seen_at for s in signatures),
+        symptoms=best.symptom_text,
+        root_cause=best.cause_text,
+        origins=list(dict.fromkeys(origin for s in signatures for origin in s.origins)),
+        remediations=[
+            HitRemediation(
+                action=s.remediation.action,
+                decision=s.remediation.decision,
+                result=_RESULT_LABELS[s.remediation_result],
+            )
+            for s in signatures
+            if s.remediation
+        ],
+        report_ids=[ref.report_id for ref in refs],
     )
+
+
+async def search_by_cause(
+    store: MemoryStore,
+    scope: MemoryScope,
+    kind: str,
+    query: CauseQuery,
+    top_k: int = 3,
+    weights: CauseWeights = CauseWeights(),
+    embedder: Embedder | None = None,
+) -> list[SearchHit]:
+    """Signatures in one project whose root cause resembles the query, best first.
+
+    The query's cause text is embedded when an embedder is given; if that fails,
+    or there is no text, the search falls back to the Origin boost.
+    """
+    query_vector = await embed_or_none(embedder, query.cause)
+    candidates = await store.cause_similarities(
+        scope, kind, query_vector, embedder.model if query_vector is not None else None
+    )
+    return rank_by_cause(candidates, query, top_k=top_k, weights=weights)
+
+
+def rank_by_cause(
+    candidates: list[tuple[Signature, float | None]],
+    query: CauseQuery,
+    *,
+    top_k: int,
+    weights: CauseWeights = CauseWeights(),
+    semantic_floor: float = SEMANTIC_FLOOR,
+) -> list[SearchHit]:
+    """Rank Signatures given with their raw cause similarities; shared by every store.
+
+    As rank_by_symptoms, with the Origin boost as the only key. Signatures with
+    the same cause (see _same_cause) are one hit, scored as its best Signature,
+    listing each one's Remediation; k counts hits.
+    """
+    scored = [
+        (score, signature)
+        for signature, similarity in candidates
+        if (score := _cause_score(signature, similarity, query, weights, semantic_floor))
+        is not None
+    ]
+    scored.sort(key=lambda pair: (pair[0], pair[1].last_seen_at), reverse=True)
+    groups: list[list[tuple[float, Signature]]] = []
+    for member in scored:
+        group = next((g for g in groups if _same_cause(g[0][1], member[1])), None)
+        if group is None:
+            groups.append([member])
+        else:
+            group.append(member)
+    return [_hit(group) for group in groups[:top_k]]
+
+
+def _same_cause(a: Signature, b: Signature) -> bool:
+    """Cause embeddings of one model at least SAME_CAUSE_SIMILARITY alike; without them,
+    the same cause text, ignoring case and spacing."""
+    if a.embedding_model is not None and a.embedding_model == b.embedding_model:
+        similarity = cosine(a.cause_embedding, b.cause_embedding)
+        if similarity is not None:
+            return similarity >= SAME_CAUSE_SIMILARITY
+    return _normalized(a.cause_text) == _normalized(b.cause_text)
+
+
+def _normalized(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _cause_score(
+    signature: Signature,
+    similarity: float | None,
+    query: CauseQuery,
+    weights: CauseWeights,
+    semantic_floor: float,
+) -> float | None:
+    key_score = weights.origin if query.origin and query.origin in signature.origins else 0.0
+    if similarity is not None:
+        return None if similarity < semantic_floor else similarity + key_score
+    return key_score or None

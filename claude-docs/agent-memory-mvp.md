@@ -27,6 +27,7 @@ Ranking and the hit format are as in [plan §4](agent-memory-plan.md#ranking). S
 - Symptoms: cosine (0–1). Boosts: query component is an Origin +0.10; is the alerting component +0.05; same alert +0.05; cause correct +0.05; Remediation worked +0.05.
 - Cause: cosine with `cause_embedding`, plus the Origin boost.
 - Minimum: semantic ≥ 0.35 when a text was given and embeddings worked; otherwise at least one boost key must match. Ties: newest `last_seen_at`.
+- Same cause (one `search_by_cause` hit): cause embeddings of one model with cosine ≥ 0.75; without them, the same cause text ignoring case and spacing. The hit takes the best Signature's score; k counts hits.
 - k = 3. Stale never returned; `cause_verdict: incorrect` only in the "ruled out" list.
 
 Tests (fake embedder, in-memory SQLite):

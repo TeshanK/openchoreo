@@ -1,19 +1,21 @@
 # Copyright 2026 The OpenChoreo Authors
 # SPDX-License-Identifier: Apache-2.0
 
-"""search_by_symptoms: semantic similarity plus structured boosts, or boosts alone."""
+"""search_by_symptoms and search_by_cause: semantic similarity plus structured boosts, or boosts alone."""
 
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from common.memory import (
+    CauseQuery,
     MemoryScope,
     Ref,
     Remediation,
     Signature,
     SymptomQuery,
     SymptomWeights,
+    search_by_cause,
     search_by_symptoms,
 )
 from common.memory.retrieval import SEMANTIC_FLOOR
@@ -338,3 +340,246 @@ def test_starting_weights_and_floor_are_those_of_the_mvp_doc():
         cause_correct=0.05,
         remediation_worked=0.05,
     )
+
+
+# ------------------------------------------------------------------ by cause
+
+CAUSE = "orders-db hit its connection limit"
+# Unit vectors whose cosine with CAUSE_VECTOR is the number in their name. In three
+# dimensions so that causes can be equally similar to the query yet unlike each other:
+# CAUSE_90 and CAUSE_80 are 0.98 alike (one cause); every other pair is below 0.4.
+CAUSE_VECTOR = [1.0, 0.0, 0.0]
+CAUSE_90 = [0.9, 0.43589, 0.0]
+CAUSE_80 = [0.8, 0.6, 0.0]
+CAUSE_40 = [0.4, 0.0, 0.91652]
+CAUSE_40_OTHER = [0.4, -0.91652, 0.0]
+CAUSE_30 = [0.3, 0.0, 0.95394]
+
+
+async def _cause_ids(
+    store, query: CauseQuery, scope: MemoryScope = SHOP, embedder=None
+) -> list[list[str]]:
+    hits = await search_by_cause(store, scope, "incident", query, embedder=embedder)
+    return [hit.signature_ids for hit in hits]
+
+
+async def test_a_cause_from_the_query_origin_is_returned_without_embeddings(store):
+    await store.add(_signature("db", origins=["orders-db"]))
+    await store.add(_signature("elsewhere", origins=["payments-db"]))
+
+    assert await _cause_ids(store, CauseQuery(cause=CAUSE, origin="orders-db")) == [["db"]]
+
+
+@pytest.fixture
+def cause_embedder():
+    return FakeEmbedder({CAUSE: CAUSE_VECTOR})
+
+
+def _cause_embedded(sig_id: str, vector: list[float], **overrides) -> Signature:
+    return _signature(
+        sig_id, **{"cause_embedding": vector, "embedding_model": "fake-model", **overrides}
+    )
+
+
+async def test_cause_similarity_ranks_first_and_the_origin_boost_lifts_a_hit(store, cause_embedder):
+    await store.add(_cause_embedded("similar", CAUSE_90))
+    await store.add(_cause_embedded("less-similar", CAUSE_40))
+    await store.add(_cause_embedded("at-origin", CAUSE_40_OTHER, origins=["orders-db"]))
+
+    query = CauseQuery(cause=CAUSE, origin="orders-db")
+
+    assert await _cause_ids(store, query, embedder=cause_embedder) == [
+        ["similar"],
+        ["at-origin"],
+        ["less-similar"],
+    ]
+
+
+async def test_the_cause_score_is_the_similarity_plus_the_origin_boost(store, cause_embedder):
+    await store.add(
+        _cause_embedded(
+            "db",
+            CAUSE_80,
+            origins=["orders-db"],
+            cause_verdict="correct",
+            remediation_result="worked",
+        )
+    )
+
+    [hit] = await search_by_cause(
+        store,
+        SHOP,
+        "incident",
+        CauseQuery(cause=CAUSE, origin="orders-db"),
+        embedder=cause_embedder,
+    )
+
+    assert hit.score == pytest.approx(0.9)
+
+
+async def test_a_cause_below_the_floor_is_not_returned_even_at_the_origin(store, cause_embedder):
+    await store.add(_cause_embedded("weak", CAUSE_30, origins=["orders-db"]))
+
+    query = CauseQuery(cause=CAUSE, origin="orders-db")
+
+    assert await _cause_ids(store, query, embedder=cause_embedder) == []
+
+
+async def test_cause_search_compares_cause_embeddings_not_symptom_embeddings(store, cause_embedder):
+    await store.add(
+        _signature(
+            "symptoms-alike",
+            symptom_embedding=CAUSE_90,
+            cause_embedding=CAUSE_30,
+            embedding_model="fake-model",
+        )
+    )
+
+    assert await _cause_ids(store, CauseQuery(cause=CAUSE), embedder=cause_embedder) == []
+
+
+@pytest.mark.parametrize(
+    "reason", ["no-embedder", "embedding-fails", "no-text", "no-cause-embedding", "other-model"]
+)
+async def test_cause_search_falls_back_to_the_origin_boost(store, reason):
+    if reason == "no-cause-embedding":
+        await store.add(_signature("similar-unkeyed"))
+        await store.add(_signature("keyed", origins=["orders-db"]))
+    elif reason == "other-model":
+        await store.add(_cause_embedded("similar-unkeyed", CAUSE_90, embedding_model="old-model"))
+        await store.add(
+            _cause_embedded("keyed", CAUSE_90, embedding_model="old-model", origins=["orders-db"])
+        )
+    else:
+        await store.add(_cause_embedded("similar-unkeyed", CAUSE_90))
+        await store.add(_cause_embedded("keyed", CAUSE_30, origins=["orders-db"]))
+
+    query = CauseQuery(cause="" if reason == "no-text" else CAUSE, origin="orders-db")
+    search_embedder = (
+        None
+        if reason == "no-embedder"
+        else FakeEmbedder({CAUSE: CAUSE_VECTOR}, fail=reason == "embedding-fails")
+    )
+
+    assert await _cause_ids(store, query, embedder=search_embedder) == [["keyed"]]
+
+
+async def test_cause_search_never_returns_another_projects_or_stale_signatures(
+    store, cause_embedder
+):
+    await store.add(_cause_embedded("other", CAUSE_90, project="billing", origins=["orders-db"]))
+    await store.add(_cause_embedded("other-ns", CAUSE_90, namespace="ns2", origins=["orders-db"]))
+    await store.add(_cause_embedded("stale", CAUSE_90, origins=["orders-db"], stale=True))
+
+    query = CauseQuery(cause=CAUSE, origin="orders-db")
+
+    assert await _cause_ids(store, query, embedder=cause_embedder) == []
+    assert await _cause_ids(
+        store, query, MemoryScope(namespace="ns", project="billing"), embedder=cause_embedder
+    ) == [["other"]]
+
+
+def _remediation(action: str, decision: str = "applied") -> Remediation:
+    return Remediation(action=action, target={"name": action}, decision=decision)
+
+
+async def test_signatures_with_the_same_cause_are_one_hit_listing_each_remediation(
+    store, cause_embedder
+):
+    # CAUSE_90 and CAUSE_80 are 0.98 alike: the same cause, worded differently.
+    await store.add(
+        _cause_embedded(
+            "applied",
+            CAUSE_90,
+            origins=["orders-db"],
+            cause_text="orders-db hit its connection limit (Origin: orders-db)",
+            remediation=_remediation("Raise max_connections"),
+            remediation_result="didnt_work",
+            refs=[_ref("report-1")],
+        )
+    )
+    await store.add(
+        _cause_embedded(
+            "dismissed",
+            CAUSE_80,
+            origins=["orders-db", "orders-api"],
+            remediation=_remediation("Add a connection pooler", "dismissed"),
+            refs=[_ref("report-1"), _ref("report-2", source="manual", at=AT + timedelta(days=1))],
+            last_seen_at=AT + timedelta(days=1),
+        )
+    )
+
+    [hit] = await search_by_cause(
+        store, SHOP, "incident", CauseQuery(cause=CAUSE), embedder=cause_embedder
+    )
+
+    assert hit.model_dump(mode="json") == {
+        "signature_ids": ["applied", "dismissed"],
+        "score": 0.9,
+        "cause_verdict": "unreviewed",
+        "reports": {"alert": 1, "manual": 1},
+        "last_seen_at": "2026-12-02T10:00:00Z",
+        "symptoms": "symptoms of applied",
+        "root_cause": "orders-db hit its connection limit (Origin: orders-db)",
+        "origins": ["orders-db", "orders-api"],
+        "remediations": [
+            {"action": "Raise max_connections", "decision": "applied", "result": "didn't work"},
+            {
+                "action": "Add a connection pooler",
+                "decision": "dismissed",
+                "result": "result unknown",
+            },
+        ],
+        "report_ids": ["report-1", "report-2"],
+    }
+
+
+async def test_different_causes_are_separate_hits_and_k_counts_hits(store, cause_embedder):
+    await store.add(_cause_embedded("a1", CAUSE_90))
+    await store.add(_cause_embedded("a2", CAUSE_80))
+    await store.add(_cause_embedded("b", CAUSE_40))
+    await store.add(_cause_embedded("c", CAUSE_40_OTHER))
+
+    hits = await search_by_cause(
+        store, SHOP, "incident", CauseQuery(cause=CAUSE), top_k=2, embedder=cause_embedder
+    )
+
+    assert [hit.signature_ids for hit in hits] == [["a1", "a2"], ["b"]]
+
+
+async def test_without_embeddings_signatures_with_the_same_cause_text_are_one_hit(store):
+    await store.add(_signature("a", origins=["orders-db"], cause_text="Pool exhausted (orders-db)"))
+    await store.add(
+        _signature(
+            "b",
+            origins=["orders-db"],
+            cause_text="  pool   EXHAUSTED (orders-db) ",
+            last_seen_at=AT - timedelta(hours=1),
+        )
+    )
+    await store.add(
+        _signature(
+            "c",
+            origins=["orders-db"],
+            cause_text="Disk full (orders-db)",
+            last_seen_at=AT - timedelta(hours=2),
+        )
+    )
+
+    query = CauseQuery(cause=CAUSE, origin="orders-db")
+
+    assert await _cause_ids(store, query) == [["a", "b"], ["c"]]
+
+
+async def test_causes_078_alike_are_one_hit_and_059_alike_are_not(store, cause_embedder):
+    # As seen on the cluster: one cause worded by two reports was 0.78 alike; unrelated ones 0.59.
+    await store.add(_cause_embedded("x", CAUSE_90))
+    await store.add(_cause_embedded("y", [0.6, 0.55057, 0.58040]))  # 0.78 like x
+    await store.add(
+        _cause_embedded("z", [0.6, 0.11471, 0.79174], last_seen_at=AT - timedelta(hours=1))
+    )  # 0.59 like x
+
+    assert await _cause_ids(store, CauseQuery(cause=CAUSE), embedder=cause_embedder) == [
+        ["x", "y"],
+        ["z"],
+    ]

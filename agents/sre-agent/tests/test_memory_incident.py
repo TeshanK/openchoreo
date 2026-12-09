@@ -9,9 +9,10 @@ from typing import Any
 from common.memory import Remediation
 from src.memory.incident import remediation_outcome
 from src.models.rca_report import LogEvidence, LogLevel, LogLine, NoRootCauseIdentified
-from src.models.remediation_result import ActionStatus
+from src.models.remediation_result import ActionStatus, EnvVarChange, FileChange, ResourceChange
 from tests.factories import (
     make_alert_context,
+    make_field_change,
     make_finding,
     make_rca_report,
     make_remediation_action,
@@ -136,6 +137,39 @@ def test_a_log_line_that_already_names_its_level_is_not_prefixed_again():
     draft, _ = remediation_outcome(_stored(report), 0, by="alice", at=AT)
 
     assert draft.symptom_text.splitlines()[-1] == "ERROR invalid config: MAX_DB_CONNECTIONS=0"
+
+
+def test_the_remediation_target_names_every_env_file_and_field_change():
+    change = ResourceChange(
+        release_binding="orders-api-production",
+        env=[EnvVarChange(key="DB_POOL_SIZE", value="50")],
+        files=[FileChange(key="config.yaml", mount_path="/etc/orders/", value="pool: 50")],
+        fields=[make_field_change(json_pointer="/spec/componentTypeEnvironmentConfigs/replicas")],
+    )
+    stored = _stored(
+        _report(),
+        actions=[
+            make_remediation_action(
+                description="Grow the DB pool", status=ActionStatus.APPLIED, change=change
+            )
+        ],
+    )
+
+    draft, _ = remediation_outcome(stored, 0, by="alice", at=AT)
+
+    assert draft.remediation == Remediation(
+        action="Grow the DB pool",
+        target={
+            "target_kind": "ReleaseBinding",
+            "release_binding": "orders-api-production",
+            "changed": (
+                "/spec/componentTypeEnvironmentConfigs/replicas,"
+                "env:DB_POOL_SIZE,"
+                "file:/etc/orders/config.yaml"
+            ),
+        },
+        decision="applied",
+    )
 
 
 def test_a_dismissed_action_records_a_dismissed_remediation():

@@ -77,11 +77,26 @@ async def test_the_symptom_text_is_embedded_with_its_model(store):
     assert stored.embedding_model == "text-embedding-x"
 
 
+async def test_the_cause_text_is_embedded_with_the_same_model(store):
+    embedder = FakeEmbedder(
+        {"500s from orders-api": [0.6, 0.8], "connection limit": [1.0, 0.0]},
+        model="text-embedding-x",
+    )
+
+    recorded = await record_outcome(store, _draft(), _ref(), embedder=embedder)
+
+    stored = await store.get(recorded.id)
+    assert stored.cause_embedding == pytest.approx([1.0, 0.0])
+    assert stored.symptom_embedding == pytest.approx([0.6, 0.8])
+    assert stored.embedding_model == "text-embedding-x"
+
+
 async def test_without_an_embedder_the_signature_has_no_embedding(store):
     recorded = await record_outcome(store, _draft(), _ref())
 
     stored = await store.get(recorded.id)
     assert stored.symptom_embedding is None
+    assert stored.cause_embedding is None
     assert stored.embedding_model is None
 
 

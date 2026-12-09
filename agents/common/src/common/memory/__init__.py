@@ -20,16 +20,22 @@ from common.memory.models import (
 from common.memory.proposals import ProposalRefused, propose_stale
 from common.memory.recording import record_outcome
 from common.memory.retrieval import (
+    CauseQuery,
+    CauseWeights,
     HitRemediation,
     SearchHit,
     SymptomQuery,
     SymptomWeights,
+    rank_by_cause,
     rank_by_symptoms,
+    search_by_cause,
     search_by_symptoms,
 )
 from common.memory.store import MemoryStore
 
 __all__ = [
+    "CauseQuery",
+    "CauseWeights",
     "Embedder",
     "HitRemediation",
     "MemoryMiddleware",
@@ -46,7 +52,9 @@ __all__ = [
     "SymptomQuery",
     "SymptomWeights",
     "propose_stale",
+    "rank_by_cause",
     "rank_by_symptoms",
     "record_outcome",
+    "search_by_cause",
     "search_by_symptoms",
 ]

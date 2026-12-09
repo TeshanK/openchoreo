@@ -5,6 +5,7 @@
 
 import json
 import logging
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from common.memory.embeddings import cosine
 from common.memory.models import MemoryScope, Note, Proposal, Ref, Remediation, Signature
 
 logger = logging.getLogger(__name__)
@@ -135,14 +137,37 @@ class MemoryStore:
         symptom embedding, or None when either is missing or the embedding came
         from another model or has another size. Ranking is left to the caller.
         """
+        return await self._similarities(
+            scope, kind, query_vector, embedding_model, lambda s: s.symptom_embedding
+        )
+
+    async def cause_similarities(
+        self,
+        scope: MemoryScope,
+        kind: str,
+        query_vector: list[float] | None,
+        embedding_model: str | None,
+    ) -> list[tuple[Signature, float | None]]:
+        """As symptom_similarities, against each Signature's cause embedding."""
+        return await self._similarities(
+            scope, kind, query_vector, embedding_model, lambda s: s.cause_embedding
+        )
+
+    async def _similarities(
+        self,
+        scope: MemoryScope,
+        kind: str,
+        query_vector: list[float] | None,
+        embedding_model: str | None,
+        embedding_of: Callable[[Signature], list[float] | None],
+    ) -> list[tuple[Signature, float | None]]:
         candidates = await self.candidates(scope, kind)
         if query_vector is None:
             return [(signature, None) for signature in candidates]
-        query = np.asarray(query_vector, dtype=np.float32)
         return [
             (
                 signature,
-                _cosine(query, signature.symptom_embedding)
+                cosine(query_vector, embedding_of(signature))
                 if signature.embedding_model == embedding_model
                 else None,
             )
@@ -315,17 +340,6 @@ def _proposal_from_row(row: Any) -> Proposal:
 
 def _vector_to_blob(vector: list[float] | None) -> bytes | None:
     return None if vector is None else np.asarray(vector, dtype=np.float32).tobytes()
-
-
-def _cosine(query: np.ndarray, vector: list[float] | None) -> float | None:
-    """Cosine similarity, or None when the vectors can't be compared."""
-    if vector is None:
-        return None
-    other = np.asarray(vector, dtype=np.float32)
-    if other.shape != query.shape:
-        return None
-    norms = float(np.linalg.norm(query) * np.linalg.norm(other))
-    return float(np.dot(query, other) / norms) if norms else 0.0
 
 
 def _blob_to_vector(blob: bytes | None) -> list[float] | None:
