@@ -1,6 +1,8 @@
 # Copyright 2026 The OpenChoreo Authors
 # SPDX-License-Identifier: Apache-2.0
 
+from fastapi import Request
+
 from common.auth.runtime import AuthRuntime, hierarchy_from_query
 from src.config import settings
 
@@ -17,3 +19,8 @@ require_reports_authz = auth.require_authz(
     "rcareport",
     hierarchy=hierarchy_from_query(project="project", namespace="namespace"),
 )
+
+
+def outcome_author(request: Request) -> str:
+    """Who gave an Outcome: the token's sub. Entitlement values can be groups, not a person."""
+    return getattr(request.state, "user_sub", "") or "unknown"

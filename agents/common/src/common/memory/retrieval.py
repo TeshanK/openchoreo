@@ -25,7 +25,8 @@ SAME_CAUSE_SIMILARITY = 0.75
 
 HINTS_NOTE = (
     "Hints are past Signatures from this project: hypotheses to check, never evidence. "
-    "The same symptoms can have a different Origin."
+    "The same symptoms can have a different Origin. Hints under ruled_out are causes "
+    "engineers marked wrong for these symptoms: don't conclude one without new evidence."
 )
 
 _RESULT_LABELS = {"unknown": "result unknown", "worked": "worked", "didnt_work": "didn't work"}
@@ -78,13 +79,22 @@ class SearchHit(BaseModel):
     root_cause: str
     origins: list[str]
     remediations: list[HitRemediation]
+    # How many reports confirmed the cause and how many marked it wrong (both when disputed).
+    cause_outcomes: dict[Literal["confirmed", "marked_wrong"], int]
     report_ids: list[str]
     evidence: list[str]  # what proved the cause: the best Signature's body["evidence"]
 
 
-def hints_view(hits: list[SearchHit]) -> dict[str, Any]:
-    """Search hits as an agent or reader sees them, with the note that they are Hints."""
-    return {"note": HINTS_NOTE, "hints": [hit.model_dump(mode="json") for hit in hits]}
+class SearchResult(BaseModel):
+    """Candidates, and apart from them the causes engineers marked wrong."""
+
+    hints: list[SearchHit]  # best first; a disputed cause is still a candidate
+    ruled_out: list[SearchHit]  # Cause verdict incorrect: negative Hints, never candidates
+
+
+def hints_view(result: SearchResult) -> dict[str, Any]:
+    """A search result as an agent or reader sees it, with the note that its hits are Hints."""
+    return {"note": HINTS_NOTE, **result.model_dump(mode="json")}
 
 
 async def search_by_symptoms(
@@ -95,7 +105,7 @@ async def search_by_symptoms(
     top_k: int = 3,
     weights: SymptomWeights = SymptomWeights(),
     embedder: Embedder | None = None,
-) -> list[SearchHit]:
+) -> SearchResult:
     """Signatures in one project whose symptoms resemble the query, best first.
 
     The query's symptom text is embedded when an embedder is given; if that fails,
@@ -115,7 +125,7 @@ def rank_by_symptoms(
     top_k: int,
     weights: SymptomWeights = SymptomWeights(),
     semantic_floor: float = SEMANTIC_FLOOR,
-) -> list[SearchHit]:
+) -> SearchResult:
     """Rank Signatures given with their raw symptom similarities; shared by every store.
 
     A Signature with a similarity scores it plus the boosts, and is returned only
@@ -123,7 +133,8 @@ def rank_by_symptoms(
     scores the boosts alone, and is returned only when at least one query key
     matches it (Origin, alerting component or same alert): a correct cause or a
     Remediation that worked adds to a score but never qualifies a hit on its own.
-    Ties go to the newest.
+    Ties go to the newest. Signatures whose cause was marked wrong are ranked
+    apart, as ruled out; k applies to each list.
     """
     scored = [
         (score, signature)
@@ -131,8 +142,22 @@ def rank_by_symptoms(
         if (score := _symptom_score(signature, similarity, query, weights, semantic_floor))
         is not None
     ]
-    scored.sort(key=lambda pair: (pair[0], pair[1].last_seen_at), reverse=True)
-    return [_hit([(score, signature)]) for score, signature in scored[:top_k]]
+    hints, ruled_out = _split(scored)
+    return SearchResult(
+        hints=[_hit([member]) for member in hints[:top_k]],
+        ruled_out=[_hit([member]) for member in ruled_out[:top_k]],
+    )
+
+
+def _split(
+    scored: list[tuple[float, Signature]],
+) -> tuple[list[tuple[float, Signature]], list[tuple[float, Signature]]]:
+    """Candidates and ruled-out Signatures, each best first, ties to the newest."""
+    scored = sorted(scored, key=lambda pair: (pair[0], pair[1].last_seen_at), reverse=True)
+    return (
+        [pair for pair in scored if pair[1].cause_verdict != "incorrect"],
+        [pair for pair in scored if pair[1].cause_verdict == "incorrect"],
+    )
 
 
 def _symptom_score(
@@ -175,6 +200,7 @@ def _hit(members: list[tuple[float, Signature]]) -> SearchHit:
     score, best = members[0]
     signatures = [signature for _, signature in members]
     refs = list({ref.report_id: ref for s in signatures for ref in s.refs}.values())
+    cause_refs = {(ref.report_id, ref.outcome) for s in signatures for ref in s.refs}
     return SearchHit(
         signature_ids=[s.id for s in signatures],
         score=round(score, 4),
@@ -196,6 +222,10 @@ def _hit(members: list[tuple[float, Signature]]) -> SearchHit:
             for s in signatures
             if s.remediation
         ],
+        cause_outcomes={
+            "confirmed": sum(outcome == "cause_confirmed" for _, outcome in cause_refs),
+            "marked_wrong": sum(outcome == "cause_marked_wrong" for _, outcome in cause_refs),
+        },
         report_ids=[ref.report_id for ref in refs],
         evidence=list(best.body.get("evidence", [])),
     )
@@ -209,7 +239,7 @@ async def search_by_cause(
     top_k: int = 3,
     weights: CauseWeights = CauseWeights(),
     embedder: Embedder | None = None,
-) -> list[SearchHit]:
+) -> SearchResult:
     """Signatures in one project whose root cause resembles the query, best first.
 
     The query's cause text is embedded when an embedder is given; if that fails,
@@ -229,12 +259,13 @@ def rank_by_cause(
     top_k: int,
     weights: CauseWeights = CauseWeights(),
     semantic_floor: float = SEMANTIC_FLOOR,
-) -> list[SearchHit]:
+) -> SearchResult:
     """Rank Signatures given with their raw cause similarities; shared by every store.
 
     As rank_by_symptoms, with the Origin boost as the only key. Signatures with
     the same cause (see same_cause) are one hit, scored as its best Signature,
-    listing each one's Remediation; k counts hits.
+    listing each one's Remediation; k counts hits. Signatures whose cause was
+    marked wrong are grouped and ranked apart, as ruled out.
     """
     scored = [
         (score, signature)
@@ -242,7 +273,15 @@ def rank_by_cause(
         if (score := _cause_score(signature, similarity, query, weights, semantic_floor))
         is not None
     ]
-    scored.sort(key=lambda pair: (pair[0], pair[1].last_seen_at), reverse=True)
+    hints, ruled_out = _split(scored)
+    return SearchResult(
+        hints=[_hit(group) for group in _by_cause(hints)[:top_k]],
+        ruled_out=[_hit(group) for group in _by_cause(ruled_out)[:top_k]],
+    )
+
+
+def _by_cause(scored: list[tuple[float, Signature]]) -> list[list[tuple[float, Signature]]]:
+    """Ranked Signatures grouped by cause (see same_cause), in rank order."""
     groups: list[list[tuple[float, Signature]]] = []
     for member in scored:
         group = next((g for g in groups if same_cause(g[0][1], member[1])), None)
@@ -250,7 +289,7 @@ def rank_by_cause(
             groups.append([member])
         else:
             group.append(member)
-    return [_hit(group) for group in groups[:top_k]]
+    return groups
 
 
 def same_cause(a: Signature, b: Signature) -> bool:

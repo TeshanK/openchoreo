@@ -3,6 +3,7 @@
 
 """Which existing Signatures an Outcome's draft is the same symptom, cause and Remediation as."""
 
+from collections.abc import Collection
 from datetime import datetime
 
 from common.memory.embeddings import cosine
@@ -11,8 +12,10 @@ from common.memory.retrieval import ALERT_RULE_KEY, SEMANTIC_FLOOR, normalized, 
 from common.memory.store import MemoryStore
 
 
-async def matches(store: MemoryStore, draft: Signature) -> list[Signature]:
-    """Signatures in the draft's project the draft matches, best first.
+async def matches(
+    store: MemoryStore, draft: Signature, exclude: Collection[str] = ()
+) -> list[Signature]:
+    """Signatures in the draft's project the draft matches, best first, none of `exclude`.
 
     `draft` is the Signature the Outcome would record, with its embeddings. The
     same cause is decided as search_by_cause groups causes (see same_cause).
@@ -22,7 +25,8 @@ async def matches(store: MemoryStore, draft: Signature) -> list[Signature]:
     found = [
         candidate
         for candidate in candidates
-        if set(draft.origins) & set(candidate.origins)
+        if candidate.id not in exclude
+        and set(draft.origins) & set(candidate.origins)
         and _same_remediation(draft.remediation, candidate.remediation)
         and _same_symptoms(draft, candidate)
         and same_cause(draft, candidate)

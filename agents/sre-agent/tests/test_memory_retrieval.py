@@ -65,7 +65,7 @@ def store(memory_store):
 
 async def _ids(store, query: SymptomQuery, scope: MemoryScope = SHOP, embedder=None) -> list[str]:
     hits = await search_by_symptoms(store, scope, "incident", query, embedder=embedder)
-    return [sig_id for hit in hits for sig_id in hit.signature_ids]
+    return [sig_id for hit in hits.hints for sig_id in hit.signature_ids]
 
 
 async def test_a_signature_whose_origin_is_the_query_component_is_returned(store):
@@ -195,7 +195,9 @@ async def test_hit_format(store):
         )
     )
 
-    [hit] = await search_by_symptoms(store, SHOP, "incident", SymptomQuery(component="orders-db"))
+    [hit] = (
+        await search_by_symptoms(store, SHOP, "incident", SymptomQuery(component="orders-db"))
+    ).hints
 
     assert hit.model_dump(mode="json") == {
         "signature_ids": ["db"],
@@ -209,6 +211,7 @@ async def test_hit_format(store):
         "remediations": [
             {"action": "Raise max_connections", "decision": "dismissed", "result": "result unknown"}
         ],
+        "cause_outcomes": {"confirmed": 0, "marked_wrong": 0},
         "report_ids": ["report-1", "report-2"],
         "evidence": ["orders-db logged `too many connections` at 10:02"],
     }
@@ -217,7 +220,9 @@ async def test_hit_format(store):
 async def test_a_hit_without_recorded_evidence_has_none(store):
     await store.add(_signature("db", origins=["orders-db"]))
 
-    [hit] = await search_by_symptoms(store, SHOP, "incident", SymptomQuery(component="orders-db"))
+    [hit] = (
+        await search_by_symptoms(store, SHOP, "incident", SymptomQuery(component="orders-db"))
+    ).hints
 
     assert hit.evidence == []
 
@@ -297,13 +302,15 @@ async def test_a_semantic_match_below_the_floor_is_not_returned_even_with_boosts
 async def test_the_semantic_score_is_the_similarity_plus_the_boosts(store, embedder):
     await store.add(_embedded("db", SIM_80, origins=["orders-db"], cause_verdict="correct"))
 
-    [hit] = await search_by_symptoms(
-        store,
-        SHOP,
-        "incident",
-        SymptomQuery(symptoms=QUERY, component="orders-db"),
-        embedder=embedder,
-    )
+    [hit] = (
+        await search_by_symptoms(
+            store,
+            SHOP,
+            "incident",
+            SymptomQuery(symptoms=QUERY, component="orders-db"),
+            embedder=embedder,
+        )
+    ).hints
 
     assert hit.score == pytest.approx(0.95)
 
@@ -373,7 +380,7 @@ async def _cause_ids(
     store, query: CauseQuery, scope: MemoryScope = SHOP, embedder=None
 ) -> list[list[str]]:
     hits = await search_by_cause(store, scope, "incident", query, embedder=embedder)
-    return [hit.signature_ids for hit in hits]
+    return [hit.signature_ids for hit in hits.hints]
 
 
 async def test_a_cause_from_the_query_origin_is_returned_without_embeddings(store):
@@ -419,13 +426,15 @@ async def test_the_cause_score_is_the_similarity_plus_the_origin_boost(store, ca
         )
     )
 
-    [hit] = await search_by_cause(
-        store,
-        SHOP,
-        "incident",
-        CauseQuery(cause=CAUSE, origin="orders-db"),
-        embedder=cause_embedder,
-    )
+    [hit] = (
+        await search_by_cause(
+            store,
+            SHOP,
+            "incident",
+            CauseQuery(cause=CAUSE, origin="orders-db"),
+            embedder=cause_embedder,
+        )
+    ).hints
 
     assert hit.score == pytest.approx(0.9)
 
@@ -522,9 +531,11 @@ async def test_signatures_with_the_same_cause_are_one_hit_listing_each_remediati
         )
     )
 
-    [hit] = await search_by_cause(
-        store, SHOP, "incident", CauseQuery(cause=CAUSE), embedder=cause_embedder
-    )
+    [hit] = (
+        await search_by_cause(
+            store, SHOP, "incident", CauseQuery(cause=CAUSE), embedder=cause_embedder
+        )
+    ).hints
 
     assert hit.model_dump(mode="json") == {
         "signature_ids": ["applied", "dismissed"],
@@ -543,6 +554,7 @@ async def test_signatures_with_the_same_cause_are_one_hit_listing_each_remediati
                 "result": "result unknown",
             },
         ],
+        "cause_outcomes": {"confirmed": 0, "marked_wrong": 0},
         "report_ids": ["report-1", "report-2"],
         "evidence": [],
     }
@@ -558,7 +570,7 @@ async def test_different_causes_are_separate_hits_and_k_counts_hits(store, cause
         store, SHOP, "incident", CauseQuery(cause=CAUSE), top_k=2, embedder=cause_embedder
     )
 
-    assert [hit.signature_ids for hit in hits] == [["a1", "a2"], ["b"]]
+    assert [hit.signature_ids for hit in hits.hints] == [["a1", "a2"], ["b"]]
 
 
 async def test_without_embeddings_signatures_with_the_same_cause_text_are_one_hit(store):
@@ -597,3 +609,49 @@ async def test_causes_078_alike_are_one_hit_and_059_alike_are_not(store, cause_e
         ["x", "y"],
         ["z"],
     ]
+
+
+# ------------------------------------------------------------------ ruled out
+
+
+def _cause_ref(report_id: str, outcome: str) -> Ref:
+    return Ref(
+        source="alert", alert_id="alert-1", report_id=report_id, outcome=outcome, by="bob", at=AT
+    )
+
+
+async def test_a_cause_marked_wrong_comes_back_only_as_ruled_out(store):
+    await store.add(_signature("wrong", origins=["orders-db"], cause_verdict="incorrect"))
+    await store.add(_signature("candidate", origins=["orders-db"]))
+
+    result = await search_by_symptoms(store, SHOP, "incident", SymptomQuery(component="orders-db"))
+
+    assert [hit.signature_ids for hit in result.hints] == [["candidate"]]
+    assert [hit.signature_ids for hit in result.ruled_out] == [["wrong"]]
+
+
+async def test_search_by_cause_returns_a_cause_marked_wrong_only_as_ruled_out(store):
+    await store.add(_signature("wrong", origins=["orders-db"], cause_verdict="incorrect"))
+
+    result = await search_by_cause(
+        store, SHOP, "incident", CauseQuery(cause=CAUSE, origin="orders-db")
+    )
+
+    assert result.hints == []
+    assert [hit.signature_ids for hit in result.ruled_out] == [["wrong"]]
+
+
+async def test_a_disputed_cause_stays_a_candidate_with_how_many_reports_said_each(store):
+    refs = [
+        _cause_ref("report-1", "cause_confirmed"),
+        _cause_ref("report-2", "cause_marked_wrong"),
+        _cause_ref("report-3", "cause_marked_wrong"),
+    ]
+    await store.add(_signature("split", origins=["orders-db"], cause_verdict="disputed", refs=refs))
+
+    result = await search_by_symptoms(store, SHOP, "incident", SymptomQuery(component="orders-db"))
+
+    [hit] = result.hints
+    assert hit.cause_verdict == "disputed"
+    assert hit.cause_outcomes == {"confirmed": 1, "marked_wrong": 2}
+    assert result.ruled_out == []

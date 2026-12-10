@@ -27,12 +27,13 @@ from common.memory.reads import (
     signature_view,
     signatures_view,
 )
-from common.memory.recording import record_outcome
+from common.memory.recording import record_cause_outcome, record_outcome
 from common.memory.retrieval import (
     CauseQuery,
     CauseWeights,
     HitRemediation,
     SearchHit,
+    SearchResult,
     SymptomQuery,
     SymptomWeights,
     hints_view,
@@ -62,6 +63,7 @@ __all__ = [
     "Ref",
     "Remediation",
     "SearchHit",
+    "SearchResult",
     "Signature",
     "SignatureDraft",
     "SymptomQuery",
@@ -70,6 +72,7 @@ __all__ = [
     "propose_stale",
     "rank_by_cause",
     "rank_by_symptoms",
+    "record_cause_outcome",
     "record_outcome",
     "search_by_cause",
     "search_by_symptoms",

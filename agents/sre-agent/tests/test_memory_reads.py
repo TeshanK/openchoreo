@@ -252,7 +252,7 @@ async def test_a_search_is_checked_once_on_its_project_and_ranks_by_symptom_simi
         SHOP, "incident", SymptomQuery(symptoms="checkout: connection pool exhausted")
     )
 
-    assert [hit.signature_ids for hit in hits] == [["pool"]]
+    assert [hit.signature_ids for hit in hits.hints] == [["pool"]]
     assert pdp.checks == [("rcareport:view", "rcareport", "ns", "shop")]
 
 
@@ -264,7 +264,7 @@ async def test_a_search_without_embeddings_falls_back_to_the_component(store):
         SHOP, "incident", SymptomQuery(symptoms="timeouts", component="orders-db")
     )
 
-    assert [hit.signature_ids for hit in hits] == [["db"]]
+    assert [hit.signature_ids for hit in hits.hints] == [["db"]]
 
 
 async def test_a_search_in_a_project_without_view_is_denied(store):

@@ -16,6 +16,7 @@ from src.memory.service import (
     get_embedder,
     memory_investigation_middleware,
     record_action_outcomes,
+    record_cause,
 )
 from src.models.remediation_result import ActionStatus
 from tests.factories import (
@@ -221,3 +222,51 @@ async def test_two_manual_rcas_never_match_on_their_synthetic_alert(memory_on):
     )
 
     assert await _report_ids_by_signature(memory_on) == [["r-1"], ["r-2"]]
+
+
+# ------------------------------------------------------------------ cause Outcomes
+
+
+async def _search_symptoms(**query) -> dict:
+    with patch("src.memory.service.get_embedder", return_value=None):
+        [build] = memory_investigation_middleware()
+        middleware = build(SCOPE, "r-next")
+    [search] = [t for t in middleware.tools if t.name == "search_by_symptoms"]
+    return json.loads(await search.ainvoke(query))
+
+
+async def test_a_cause_marked_wrong_is_seen_next_time_only_as_ruled_out_and_the_correction_as_a_candidate(
+    memory_on,
+):
+    stored = _stored_report(
+        "r-orders", "orders-api", "High error rate", ORDERS_SYMPTOM, origin="orders-db"
+    )
+    with patch("src.memory.service.get_embedder", return_value=None):
+        await record_action_outcomes(stored, [0], by="alice")
+        await record_cause(
+            stored, "incorrect", by="bob", root_cause="pgbouncer pool too small", origin="orders-db"
+        )
+
+    result = await _search_symptoms(
+        symptoms=ORDERS_SYMPTOM, component="orders-db", alert="High error rate"
+    )
+
+    [candidate] = result["hints"]
+    assert candidate["root_cause"] == "pgbouncer pool too small (Origin: orders-db)"
+    assert candidate["cause_verdict"] == "correct"
+    [ruled_out] = result["ruled_out"]
+    assert ruled_out["root_cause"] == "Memory limit too low (Origin: orders-db)"
+    assert ruled_out["cause_verdict"] == "incorrect"
+    assert "ruled_out" in result["note"]
+
+
+async def test_a_cause_outcome_on_a_report_without_a_root_cause_is_refused(memory_on):
+    stored = _stored_report("r-orders", "orders-api", "High error rate", ORDERS_SYMPTOM)
+    stored["report"]["result"] = {
+        "type": "no_root_cause_identified",
+        "outcome": "insufficient_data",
+        "explanation": "No telemetry",
+    }
+
+    with pytest.raises(service.NotRecordable):
+        await record_cause(stored, "correct", by="bob")

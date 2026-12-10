@@ -12,7 +12,7 @@ from common.memory.embeddings import Embedder
 from common.memory.models import CauseVerdict, MemoryScope, Signature
 from common.memory.retrieval import (
     ALERTING_COMPONENT_KEY,
-    SearchHit,
+    SearchResult,
     SymptomQuery,
     search_by_symptoms,
 )
@@ -81,7 +81,7 @@ class MemoryReader:
         signatures.sort(key=lambda s: _utc(s.last_seen_at), reverse=True)
         return signatures
 
-    async def search(self, scope: MemoryScope, kind: str, query: SymptomQuery) -> list[SearchHit]:
+    async def search(self, scope: MemoryScope, kind: str, query: SymptomQuery) -> SearchResult:
         """Free-text search of one project, ranked as the agent's search_by_symptoms tool."""
         await self._authorize_view(scope, kind)
         return await search_by_symptoms(

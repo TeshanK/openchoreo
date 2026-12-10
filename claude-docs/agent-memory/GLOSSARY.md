@@ -29,7 +29,7 @@ An engineer's decision on an RCA report: a Remediation applied, a Remediation di
 _Avoid_: feedback, review (as the trigger for recording)
 
 **Cause verdict**:
-Whether engineers judged a Signature's root cause right for its symptom: unreviewed, correct or incorrect.
+Whether engineers judged a Signature's root cause right for its symptom: unreviewed, correct, incorrect, or disputed when its reports disagree. Derived from the cause Outcome each report listed on the Signature was given; a report's latest cause Outcome replaces its earlier one.
 _Avoid_: status, confirmed/rejected (as Signature states)
 
 **Remediation result**:

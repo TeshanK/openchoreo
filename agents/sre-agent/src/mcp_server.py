@@ -513,7 +513,8 @@ async def search_incident_signatures(
     ("has this happened before?"), ranked as the SRE agent's own memory search.
 
     Each Hint gives the root cause, Origin, Remediations with their results, and RCA
-    report ids. Hints are hypotheses to check, never evidence.
+    report ids. Hints are hypotheses to check, never evidence. Causes engineers marked
+    wrong for these symptoms come back apart, under ruled_out.
     """
     hits = await _memory_reader().search(
         MemoryScope(namespace=namespace, project=project),

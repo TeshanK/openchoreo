@@ -5,17 +5,17 @@
 
 import re
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from common.memory import KindPermissions, Ref, Remediation, SignatureDraft
+from common.memory.models import OutcomeKind
 from common.memory.retrieval import ALERT_RULE_KEY, ALERTING_COMPONENT_KEY
-from src.models import RCAReport
 from src.models.rca_report import (
     LogEvidence,
     LogLevel,
     LogLine,
+    ReportAlertContext,
     RootCause,
-    RootCauseIdentified,
 )
 from src.models.remediation_result import ActionStatus, RemediationAction, ResourceChange
 
@@ -41,8 +41,8 @@ def remediation_outcome(
     `stored` is the report row as the report backend returns it. Gives None for
     reports without an identified root cause and for actions not applied or dismissed.
     """
-    report = RCAReport.model_validate(stored["report"])
-    if not isinstance(report.result, RootCauseIdentified):
+    identified = _identified(stored)
+    if identified is None:
         return None
     action = RemediationAction.model_validate(
         stored["report"]["result"]["recommendations"]["recommended_actions"][action_index]
@@ -50,44 +50,115 @@ def remediation_outcome(
     if action.status not in (ActionStatus.APPLIED, ActionStatus.DISMISSED):
         return None
 
-    manual = stored["alertId"].startswith(_MANUAL_ALERT_ID_PREFIX)
-    alert = report.alert_context
-    top_cause = report.result.root_causes[0]
+    draft = _report_draft(stored, *identified).model_copy(
+        update={
+            "remediation": Remediation(
+                action=action.description,
+                target=_target(action.change),
+                decision=action.status.value,
+            )
+        }
+    )
+    return draft, _ref(stored, f"remediation_{action.status.value}", by=by, at=at)
+
+
+def cause_outcome(
+    stored: dict[str, Any],
+    verdict: Literal["correct", "incorrect"],
+    *,
+    by: str,
+    at: datetime,
+    root_cause: str | None = None,
+    origin: str | None = None,
+) -> tuple[SignatureDraft, Ref, SignatureDraft | None] | None:
+    """The draft and Ref for a report's root cause confirmed or marked wrong.
+
+    The draft is the report's symptom and top root cause, without a Remediation.
+    A cause marked wrong with the engineer's root_cause and its origin also gives
+    a draft of the same symptom with that corrected cause. Gives None for
+    reports without an identified root cause.
+    """
+    identified = _identified(stored)
+    if identified is None:
+        return None
+    draft = _report_draft(stored, *identified)
+    outcome = "cause_confirmed" if verdict == "correct" else "cause_marked_wrong"
+    correction = None
+    if root_cause and origin:
+        origin = _entity_name(origin)
+        correction = draft.model_copy(
+            update={
+                "origins": [origin],
+                "cause_text": _cause_text(root_cause, [origin]),
+                "body": {"root_cause": {"summary": root_cause}},
+            }
+        )
+    return draft, _ref(stored, outcome, by=by, at=at), correction
+
+
+def _identified(stored: dict[str, Any]) -> tuple[ReportAlertContext, RootCause] | None:
+    """The report's alert and top root cause; None without an identified root cause.
+
+    Only these are read and validated, so a stored report the schema rejects
+    elsewhere is still recorded: the agent's structured output isn't strict, and
+    reports were stored with more recommended actions than the schema allows.
+    """
+    report = stored.get("report") or {}
+    result = report.get("result") or {}
+    if result.get("type") != "root_cause_identified" or not result.get("root_causes"):
+        return None
+    return (
+        ReportAlertContext.model_validate(report["alert_context"]),
+        RootCause.model_validate(result["root_causes"][0]),
+    )
+
+
+def _report_draft(
+    stored: dict[str, Any], alert: ReportAlertContext, top_cause: RootCause
+) -> SignatureDraft:
+    """The report's symptom and top root cause, without a Remediation."""
+    manual = _is_manual(stored)
     origins = list(dict.fromkeys(_entity_name(f.component) for f in top_cause.supporting_findings))
 
     keys = {ALERTING_COMPONENT_KEY: _entity_name(alert.component)}
     if not manual:
         keys[ALERT_RULE_KEY] = alert.alert_name
 
-    draft = SignatureDraft(
+    return SignatureDraft(
         agent=AGENT,
         kind=KIND,
         namespace=stored["namespace"],
         project=stored["project"],
         origins=origins,
         keys=keys,
-        symptom_text=_symptom_text(report, top_cause, manual=manual),
-        cause_text=f"{top_cause.summary} (Origin: {', '.join(origins)})",
-        remediation=Remediation(
-            action=action.description,
-            target=_target(action.change),
-            decision=action.status.value,
-        ),
+        symptom_text=_symptom_text(alert, top_cause, manual=manual),
+        cause_text=_cause_text(top_cause.summary, origins),
         body={
             "root_cause": {"summary": top_cause.summary, "analysis": top_cause.analysis},
             "evidence": [f.observation for f in top_cause.supporting_findings][:_MAX_EVIDENCE],
         },
     )
-    ref = Ref(
+
+
+def _ref(stored: dict[str, Any], outcome: OutcomeKind, *, by: str, at: datetime) -> Ref:
+    manual = _is_manual(stored)
+    return Ref(
         source="manual" if manual else "alert",
         # The observer's alert id from the report row, not the LLM's echo in the report.
         alert_id=None if manual else stored["alertId"],
         report_id=stored["reportId"],
-        outcome=f"remediation_{action.status.value}",
+        outcome=outcome,
         by=by,
         at=at,
     )
-    return draft, ref
+
+
+def _is_manual(stored: dict[str, Any]) -> bool:
+    return stored["alertId"].startswith(_MANUAL_ALERT_ID_PREFIX)
+
+
+def _cause_text(summary: str, origins: list[str]) -> str:
+    return f"{summary} (Origin: {', '.join(origins)})"
 
 
 def _entity_name(value: str) -> str:
@@ -96,9 +167,8 @@ def _entity_name(value: str) -> str:
     return match.group(1) if match else value
 
 
-def _symptom_text(report: RCAReport, top_cause: RootCause, *, manual: bool) -> str:
+def _symptom_text(alert: ReportAlertContext, top_cause: RootCause, *, manual: bool) -> str:
     """What was seen, never what was concluded: the alert, its source and key log lines."""
-    alert = report.alert_context
     if manual:
         # The synthetic rule name is the same for every manual RCA; the description is the user's.
         lines = [alert.alert_description] if alert.alert_description else []

@@ -230,8 +230,10 @@ def test_rca_prompt_gives_the_memory_rules_with_memory_on():
     # Hints are hypotheses: check the past Origin now
     assert "never evidence" in on
     assert "current state" in on
-    # negative Hints
-    assert "`cause_verdict` is `incorrect`" in on and "new evidence" in on
+    # negative Hints: causes engineers marked wrong come back apart, under ruled_out
+    assert "Hints under `ruled_out`" in on and "new evidence" in on
+    # engineers disagree on a disputed cause: a hypothesis like an unreviewed one
+    assert "`disputed`" in on and "`cause_outcomes`" in on
     # a ruled-out Hint is the one exclusion that needs no alert-window evidence
     assert "without alert-window evidence" in on
     assert "didn't work" in on

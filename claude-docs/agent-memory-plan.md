@@ -10,7 +10,7 @@ Evaluation is planned separately and is not part of this plan.
 |---|---|
 | What memory is | A catalog of **Signatures**, not a log of Investigations. The RCA report is the per-Investigation record; a Signature lists the alerts and reports it came from. One table. |
 | Unit of memory | A **Signature**: one distinct combination of symptom, root cause and Remediation (or none). Kept whether right or wrong. |
-| Judgements | Two separate fields: **Cause verdict** (unreviewed / correct / incorrect) and **Remediation result** (unknown / worked / didn't work). |
+| Judgements | Two separate fields: **Cause verdict** (unreviewed / correct / incorrect / disputed) and **Remediation result** (unknown / worked / didn't work). |
 | When it is recorded | Only on an engineer **Outcome** on an RCA report: Remediation applied, Remediation dismissed, cause confirmed, cause marked wrong. Never at the end of an Investigation. |
 | Remediation result | Set later by an engineer, separately from the Outcome that recorded the Remediation. |
 | Matching | Structured (project, kind, Origin, alert rule, Remediation target and change) plus fuzzy (symptom and cause embeddings). The same cause is the rule `search_by_cause` groups by, so one rule decides it in search and recording; no LLM call. |
@@ -41,7 +41,7 @@ class Signature(BaseModel):
     cause_embedding: list[float] | None
     embedding_model: str | None
     remediation: Remediation | None  # None when recorded from a cause Outcome alone
-    cause_verdict: Literal["unreviewed", "correct", "incorrect"]
+    cause_verdict: Literal["unreviewed", "correct", "incorrect", "disputed"]
     remediation_result: Literal["unknown", "worked", "didnt_work"]
     stale: bool
     refs: list[Ref]                  # the alerts and reports it came from
@@ -60,6 +60,8 @@ class Ref(BaseModel):
     report_id: str                   # its RCA report
     outcome: Literal["remediation_applied", "remediation_dismissed", "cause_confirmed", "cause_marked_wrong"]
     by: str; at: datetime
+    correction: bool                 # a cause_confirmed given as the right cause when marking the report's wrong
+    withdrawn: bool                  # taken back by the report's later cause Outcome; kept only as the last Ref
 
 class Proposal(BaseModel):
     id: str
@@ -76,7 +78,7 @@ class Proposal(BaseModel):
 
 Rules:
 - A Signature exists only because of an Outcome; every Outcome adds a `Ref`.
-- `cause_verdict` starts `unreviewed` for a Remediation Outcome, and is set by cause Outcomes.
+- `cause_verdict` is derived from the cause Outcomes on the Signature's Refs, one per report (a report's latest replaces its earlier one): `correct` when they confirm, `incorrect` when they mark it wrong, `disputed` when they disagree, `unreviewed` when there are none. (Decided 2026-12-10, AGE-13: show the split rather than let the latest Outcome win.)
 - `remediation_result` starts `unknown` and only an engineer sets it.
 - **Stale** is set only by an approved Proposal. A new Outcome attaching to a Stale Signature makes it current again.
 
@@ -122,8 +124,8 @@ An Outcome arrives (§6) with the report id. The agent's converter turns the sto
 Stale Signatures are candidates (a match brings them back).
 
 **By Outcome:**
-- **Remediation applied / dismissed**: match the (symptom, cause, Remediation) draft. No match: new Signature, `cause_verdict: unreviewed`, `remediation_result: unknown`. Match: add the Ref, update `last_seen_at`. If the only Signature for this report has no Remediation yet, it is filled in instead of creating another.
-- **Cause confirmed / marked wrong**: set `cause_verdict` (`correct` / `incorrect`) on every Signature that has a Ref to this report. If there is none, record a (symptom, cause) Signature without a Remediation. Marked wrong with a corrected cause and Origin also records a (symptom, corrected cause) Signature with `cause_verdict: correct`.
+- **Remediation applied / dismissed**: match the (symptom, cause, Remediation) draft. No match: new Signature, `remediation_result: unknown`. Match: add the Ref, update `last_seen_at`. If the report already has a cause Outcome on its own Signatures, its Ref comes along, so the Cause verdict counts that report. If the only Signature for this report has no Remediation yet, it is filled in instead of creating another (not built yet: today a new Signature is recorded beside it).
+- **Cause confirmed / marked wrong**: add the cause Outcome's Ref to every Signature that lists this report with the report's own cause (the same cause rule as matching), replacing that report's earlier cause Outcome, and derive `cause_verdict` again. If there is none, record a (symptom, cause) Signature without a Remediation. Marked wrong with a corrected cause and Origin also records a (symptom, corrected cause) Signature through matching, its Ref a `cause_confirmed` from the same report marked `correction`; it never matches the report's own Signatures (those listing the report other than for a correction), however alike. A report's earlier cause Outcome on any other Signature (an earlier correction) is withdrawn; a Signature left listing no other report keeps that Ref marked `withdrawn` instead of being removed: it counts for no Cause verdict and is never a Hint, and a new Outcome attaching to it replaces it (decided 2026-12-10, AGE-13). Other reports' Signatures with the same symptom and cause are not changed (decided 2026-12-10, AGE-13).
 - **Several matches**: attach to the best and raise a merge Proposal for the others.
 - Only `root_cause_identified` reports can be recorded; an Outcome on any other report is refused.
 - **Manual RCAs** (started from the portal assistant with `analyze_runtime_state`) are recorded like any other report. They have no observer alert, so their Ref has `source: manual` and no `alert_id`, and they never match or boost on "same alert": their synthetic rule `manual-rca-trigger` is the same for all of them. They match on Origin, cause and symptom similarity only.
@@ -145,11 +147,11 @@ Embedding failures don't block recording: the Signature is stored without embedd
 - **Cause**: cosine between the query and `cause_embedding`, plus the Origin boost.
 - **Minimum**: a semantic floor when a text was given and embeddings worked; otherwise at least one boost key must match. Weights and floor are tuned on real data, then fixed.
 - **Fallback**: without embeddings (not configured, failed, or no text), the boosts alone rank.
-- **Negative Hints**: Signatures with `cause_verdict: incorrect` are returned in a separate "ruled out" list, never ranked as candidates. A `didnt_work` Remediation is shown on its hit as "didn't work".
+- **Negative Hints**: Signatures with `cause_verdict: incorrect` are returned in a separate `ruled_out` list (ranked and grouped the same way, k each), never ranked as candidates. A `disputed` cause stays a candidate; each hit's `cause_outcomes` counts the reports that confirmed it and marked it wrong. A `didnt_work` Remediation is shown on its hit as "didn't work".
 - Signatures with the same cause are grouped into one hit, listing each Remediation with its result.
 - Stale Signatures are never returned. k = 3.
 
-A hit: Signature ids, Cause verdict, how many reports (labelled alert or manual) and the last date, short symptoms, root cause, Origin, Remediations with decision and result ("result unknown" until an engineer sets it), report links, and `evidence`: what proved the cause, from the best Signature's `body["evidence"]` (added in AGE-12, so the agent knows what to look for).
+A hit: Signature ids, Cause verdict with `cause_outcomes` (how many reports confirmed the cause and how many marked it wrong), how many reports (labelled alert or manual) and the last date, short symptoms, root cause, Origin, Remediations with decision and result ("result unknown" until an engineer sets it), report links, and `evidence`: what proved the cause, from the best Signature's `body["evidence"]` (added in AGE-12, so the agent knows what to look for).
 
 ## 5. SRE agent integration (`agents/sre-agent`)
 
@@ -166,9 +168,9 @@ A hit: Signature ids, Cause verdict, how many reports (labelled alert or manual)
   - Hints are hypotheses, never evidence. The same symptoms can have a different Origin: check the past Origin's current state before naming it.
   - A Hint's `evidence` is what proved its cause last time: look for the same signs in this alert window first.
   - Judge a Hint on alert-window evidence, like any other cause: its configuration may have been changed back since, so a value that looks right now does not rule it out. (Added after scenario 09 on 2026-12-10, where Hints were ruled out on current state.)
-  - A "ruled out" Hint is a cause engineers marked wrong for these symptoms: don't conclude it without new evidence. Don't recommend a Remediation that didn't work without saying why it would work now.
+  - A Hint under `ruled_out` is a cause engineers marked wrong for these symptoms: don't conclude it without new evidence. A `disputed` Hint is one engineers disagreed on: treat it as unreviewed. Don't recommend a Remediation that didn't work without saying why it would work now.
   - If a hit's Origin or configuration no longer exists, call `propose_stale`.
-  - A Hint whose `cause_verdict` is `incorrect` goes in `excluded_causes` with that verdict as the rationale; it is the one cause that may be excluded without alert-window evidence. Record a verdict for every Hint in `memory_hints`.
+  - A Hint under `ruled_out` goes in `excluded_causes` with that verdict as the rationale; it is the one cause that may be excluded without alert-window evidence. Record a verdict for every Hint in `memory_hints`.
 - **Config** (`src/config.py`): `memory_enabled` (default false), `memory_record` (default true), `memory_db_url` (default: report DB), `memory_top_k` (3), `memory_embedding_model` (empty = structured only), `memory_embedding_api_key`, `memory_embedding_base_url` (default: the RCA model's).
 - **Helm** (`install/helm/openchoreo-observability-plane`): `rca.memory.*` values → env vars.
 
@@ -238,8 +240,6 @@ The first slice is phases 1–2: see [agent-memory-mvp.md](agent-memory-mvp.md).
 
 ## Open questions
 
-- **Conflicting cause Outcomes**: two reports attached to one Signature get different cause verdicts. The plan keeps each report's Outcome on its Ref and lets the latest set `cause_verdict`; confirm, or show the split instead.
-- **Cause verdicts across Remediations**: a cause marked wrong on one report updates only the Signatures with a Ref to that report, not other Signatures with the same symptom and cause. Decide whether it should spread.
 - **Symptom text source**: the stored report's alert name and description are the LLM's echo of the alert. Decide whether to store the observer's alert payload with the report so the converter can use it.
 - **Dismissed Remediations as Hints**: shown with their decision, ranked like any other; decide whether they should rank lower.
 - Ranking weights and minimum score: set from real data before memory is relied on.

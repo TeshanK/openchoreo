@@ -343,14 +343,14 @@ async def test_the_update_succeeds_when_recording_fails(app, monkeypatch):
     monkeypatch.setattr(settings, "memory_enabled", True)
     monkeypatch.setattr(settings, "memory_record", True)
     broken = MagicMock()
-    broken.candidates = AsyncMock(side_effect=RuntimeError("db down"))
+    broken.by_report = AsyncMock(side_effect=RuntimeError("db down"))
 
     with patch("src.memory.service.get_memory_store", return_value=broken):
         resp, backend = await _put(app, _rca_doc([ActionStatus.REVISED]), {"appliedIndices": [0]})
 
     assert resp.status_code == 200
     backend.upsert_rca_report.assert_awaited_once()
-    broken.candidates.assert_awaited_once()
+    broken.by_report.assert_awaited_once()
 
 
 @pytest.mark.parametrize(

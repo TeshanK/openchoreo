@@ -8,11 +8,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-CauseVerdict = Literal["unreviewed", "correct", "incorrect"]
+# disputed: the Signature's reports disagree, some confirming its cause, some marking it wrong.
+CauseVerdict = Literal["unreviewed", "correct", "incorrect", "disputed"]
 RemediationResult = Literal["unknown", "worked", "didnt_work"]
 OutcomeKind = Literal[
     "remediation_applied", "remediation_dismissed", "cause_confirmed", "cause_marked_wrong"
 ]
+CAUSE_OUTCOMES = ("cause_confirmed", "cause_marked_wrong")
 ProposalAction = Literal["merge", "stale"]
 ProposalStatus = Literal["pending", "approved", "declined"]
 
@@ -39,6 +41,11 @@ class Ref(BaseModel):
     outcome: OutcomeKind
     by: str
     at: datetime
+    # A cause_confirmed the engineer gave as the right cause when marking the report's wrong.
+    correction: bool = False
+    # A cause Outcome the report's later one took back, kept only when it was the last report
+    # the Signature listed. It counts for no Cause verdict, and such a Signature is no Hint.
+    withdrawn: bool = False
 
 
 class Note(BaseModel):
@@ -95,3 +102,26 @@ class Proposal(BaseModel):
     created_at: datetime
     decided_by: str | None = None
     decided_at: datetime | None = None
+
+
+def is_cause_outcome_of(ref: Ref, report_id: str) -> bool:
+    return ref.report_id == report_id and ref.outcome in CAUSE_OUTCOMES
+
+
+def lists_report(signature: Signature) -> bool:
+    """Whether any report still backs the Signature: one not withdrawn."""
+    return any(not ref.withdrawn for ref in signature.refs)
+
+
+def cause_verdict_of(refs: list[Ref]) -> CauseVerdict:
+    """A Signature's Cause verdict, from the cause Outcomes on its reports, withdrawn ones aside."""
+    current = [ref for ref in refs if not ref.withdrawn]
+    confirmed = any(ref.outcome == "cause_confirmed" for ref in current)
+    marked_wrong = any(ref.outcome == "cause_marked_wrong" for ref in current)
+    if confirmed and marked_wrong:
+        return "disputed"
+    if confirmed:
+        return "correct"
+    if marked_wrong:
+        return "incorrect"
+    return "unreviewed"

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import ConfigDict, Field
 
 from common.auth.authz_models import SubjectContext
-from src.auth import auth, require_authn, require_reports_authz
+from src.auth import auth, outcome_author, require_authn, require_reports_authz
 from src.clients import get_report_backend
 from src.helpers import resolve_project_scope, validate_time_range
 from src.memory.service import record_action_outcomes
@@ -158,13 +158,8 @@ async def update_report(
         dismissed=set(body.dismissed_indices),
     )
     # Each applied or dismissed action is a Remediation Outcome for incident memory.
-    await record_action_outcomes(stored, changed, by=_engineer(request))
+    await record_action_outcomes(stored, changed, by=outcome_author(request))
     return {"status": "ok"}
-
-
-def _engineer(request: Request) -> str:
-    """Who gave the Outcome: the token's sub. Entitlement values can be groups, not a person."""
-    return getattr(request.state, "user_sub", "") or "unknown"
 
 
 async def _update_action_statuses(

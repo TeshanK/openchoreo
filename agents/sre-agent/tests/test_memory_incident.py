@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from common.memory import Remediation
-from src.memory.incident import remediation_outcome
+from src.memory.incident import cause_outcome, remediation_outcome
 from src.models.rca_report import LogEvidence, LogLevel, LogLine, NoRootCauseIdentified
 from src.models.remediation_result import ActionStatus, EnvVarChange, FileChange, ResourceChange
 from tests.factories import (
@@ -116,6 +116,8 @@ def test_an_applied_action_on_a_root_cause_identified_report_becomes_a_draft():
         "outcome": "remediation_applied",
         "by": "alice",
         "at": AT,
+        "correction": False,
+        "withdrawn": False,
     }
 
 
@@ -243,3 +245,72 @@ def test_entity_link_tags_are_stripped_from_origins_and_the_alerting_component()
     assert draft.origins == ["orders-db", "orders-api"]
     assert draft.keys["alerting_component"] == "orders-api"
     assert draft.cause_text == "orders-db hit its connection limit (Origin: orders-db, orders-api)"
+
+
+# ------------------------------------------------------------------ cause Outcomes
+
+
+def test_a_confirmed_cause_is_a_draft_of_the_reports_symptom_and_cause_without_a_remediation():
+    stored = _stored(_report())
+    applied, _ = remediation_outcome(stored, 0, by="alice", at=AT)
+
+    draft, ref, correction = cause_outcome(stored, "correct", by="bob", at=AT)
+
+    assert draft == applied.model_copy(update={"remediation": None})
+    assert ref.model_dump() == {
+        "source": "alert",
+        "alert_id": "observer-alert-7",
+        "report_id": "report-1",
+        "outcome": "cause_confirmed",
+        "by": "bob",
+        "at": AT,
+        "correction": False,
+        "withdrawn": False,
+    }
+    assert correction is None
+
+
+def test_a_cause_marked_wrong_with_a_correction_drafts_the_corrected_cause():
+    stored = _stored(_report())
+
+    draft, ref, correction = cause_outcome(
+        stored,
+        "incorrect",
+        by="bob",
+        at=AT,
+        root_cause="pgbouncer pool size too small",
+        origin="<comp:pgbouncer>",
+    )
+
+    assert ref.outcome == "cause_marked_wrong"
+    assert correction.origins == ["pgbouncer"]
+    assert correction.cause_text == "pgbouncer pool size too small (Origin: pgbouncer)"
+    assert correction.body == {"root_cause": {"summary": "pgbouncer pool size too small"}}
+    assert correction.remediation is None
+    assert (correction.symptom_text, correction.keys) == (draft.symptom_text, draft.keys)
+
+
+def test_a_cause_outcome_on_another_result_gives_nothing():
+    stored = _stored(
+        _report(result=NoRootCauseIdentified(outcome="insufficient_data", explanation="None"))
+    )
+
+    assert cause_outcome(stored, "correct", by="bob", at=AT) is None
+
+
+# ------------------------------------------------------------------ stored reports the schema no longer allows
+
+
+def test_a_stored_report_with_more_recommended_actions_than_the_schema_allows_is_still_recorded():
+    # The agent's structured output isn't strict: stored reports were seen with 5 actions.
+    actions = [make_remediation_action(status=ActionStatus.SUGGESTED) for _ in range(4)]
+    actions.append(make_remediation_action(status=ActionStatus.APPLIED))
+    stored = _stored(_report(), actions=actions)
+
+    applied = remediation_outcome(stored, 4, by="alice", at=AT)
+    confirmed = cause_outcome(stored, "correct", by="bob", at=AT)
+
+    assert applied is not None and applied[0].origins == ["orders-db", "orders-api"]
+    assert confirmed is not None and confirmed[0].cause_text.startswith(
+        "orders-db hit its connection limit"
+    )

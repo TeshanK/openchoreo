@@ -6,7 +6,7 @@
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 from langchain.agents.middleware import AgentMiddleware
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -18,11 +18,13 @@ from common.memory import (
     MemoryReader,
     MemoryScope,
     MemoryStore,
+    Signature,
+    record_cause_outcome,
     record_outcome,
 )
 from src.config import settings
 from src.helpers import AlertScope
-from src.memory.incident import KIND, PERMISSIONS, remediation_outcome
+from src.memory.incident import KIND, PERMISSIONS, cause_outcome, remediation_outcome
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +81,11 @@ def memory_investigation_middleware() -> list[Callable[[AlertScope, str], AgentM
 
 
 class MemoryNotEnabled(Exception):
-    """A memory read while memory_enabled is off."""
+    """A memory read while memory_enabled is off, or an Outcome while recording is off."""
+
+
+class NotRecordable(Exception):
+    """An Outcome on a report memory can't record: it has no identified root cause."""
 
 
 # The caller's PDP check of one action on one resource hierarchy; raises when denied.
@@ -109,6 +115,45 @@ def memory_reader(check: HierarchyCheck) -> MemoryReader:
 
 def recording_enabled() -> bool:
     return settings.memory_enabled and settings.memory_record
+
+
+def require_recording() -> None:
+    if not recording_enabled():
+        raise MemoryNotEnabled("Recording incident memory is not enabled")
+
+
+async def record_cause(
+    stored: dict[str, Any],
+    verdict: Literal["correct", "incorrect"],
+    *,
+    by: str,
+    root_cause: str | None = None,
+    origin: str | None = None,
+) -> list[Signature]:
+    """Record an engineer's cause Outcome on a stored report: the Signatures it set or recorded.
+
+    Unlike a report action update, a failure is raised to the caller: recording
+    is all this Outcome does.
+    """
+    require_recording()
+    outcome = cause_outcome(
+        stored, verdict, by=by, at=datetime.now(UTC), root_cause=root_cause, origin=origin
+    )
+    if outcome is None:
+        raise NotRecordable(
+            f"Report {stored.get('reportId')} has no identified root cause to confirm or mark wrong"
+        )
+    draft, ref, correction = outcome
+    signatures = await record_cause_outcome(
+        get_memory_store(), draft, ref, get_embedder(), correction=correction
+    )
+    logger.info(
+        "Recorded %s on report %s in Signatures %s",
+        ref.outcome,
+        ref.report_id,
+        [signature.id for signature in signatures],
+    )
+    return signatures
 
 
 async def record_action_outcomes(

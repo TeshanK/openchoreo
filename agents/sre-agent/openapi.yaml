@@ -18,8 +18,9 @@ tags:
     description: Endpoints for retrieving RCA reports
   - name: Incident Memory
     description: |
-      Reading incident memory: Signatures recorded from engineers' Outcomes on RCA reports.
-      Each read covers one project and needs `rcareport:view` on it.
+      Incident memory: Signatures recorded from engineers' Outcomes on RCA reports.
+      Each read covers one project and needs `rcareport:view` on it; an Outcome needs
+      `rcareport:update` on the report's project.
 
 paths:
   /api/v1alpha1/rca-agent/analyze:
@@ -352,7 +353,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [unreviewed, correct, incorrect]
+            enum: [unreviewed, correct, incorrect, disputed]
       responses:
         '200':
           description: The project's Signatures
@@ -462,6 +463,72 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/memory/reports/{report_id}/cause:
+    post:
+      tags:
+        - Incident Memory
+      summary: Confirm an RCA report's root cause or mark it wrong
+      description: |
+        A cause Outcome. Sets the report's cause Outcome on every Signature that lists the
+        report with its cause, or records a Signature of the report's symptom and cause
+        without a Remediation when there is none. A report's later cause Outcome replaces its
+        earlier one, and its earlier correction is withdrawn. Marked wrong with `root_cause` and
+        `origin`, it also records the symptom with that corrected cause, confirmed (a Ref marked
+        `correction`); it never joins the report's own Signatures, however alike. Each
+        Signature's Cause verdict is then derived from its reports' cause Outcomes: disputed
+        when they disagree.
+
+        Needs `rcareport:update` on the report's project. Only reports with an identified
+        root cause can be recorded.
+      operationId: recordCauseOutcome
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CauseOutcomeRequest'
+      responses:
+        '200':
+          description: The Signatures the Outcome set or recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignatureList'
+        '401':
+          description: Unauthorized - invalid or missing authentication
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Forbidden - no rcareport:update on the report's project
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Report not found, or recording incident memory is not enabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The report has no identified root cause (or is not finished)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: |
+            Unknown verdict, root_cause without origin or the other way round, or a corrected
+            cause with verdict correct
 
 components:
   schemas:
@@ -1127,6 +1194,22 @@ components:
 
     # --- Incident memory ---
 
+    CauseOutcomeRequest:
+      type: object
+      required: [verdict]
+      properties:
+        verdict:
+          type: string
+          enum: [correct, incorrect]
+        root_cause:
+          type: string
+          minLength: 1
+          description: The right root cause; only with verdict incorrect, and with origin.
+        origin:
+          type: string
+          minLength: 1
+          description: The component or Resource where the right root cause lives; with root_cause.
+
     SignatureList:
       type: object
       required: [signatures]
@@ -1174,7 +1257,10 @@ components:
             - type: 'null'
         cause_verdict:
           type: string
-          enum: [unreviewed, correct, incorrect]
+          enum: [unreviewed, correct, incorrect, disputed]
+          description: |
+            From the cause Outcomes on the Signature's reports: correct when they confirm it,
+            incorrect when they mark it wrong, disputed when some do each, unreviewed when none.
         remediation_result:
           type: string
           enum: [unknown, worked, didnt_work]
@@ -1241,6 +1327,15 @@ components:
         at:
           type: string
           format: date-time
+        correction:
+          type: boolean
+          description: A cause_confirmed the engineer gave as the right cause when marking the report's cause wrong.
+        withdrawn:
+          type: boolean
+          description: |
+            A cause Outcome the report's later one took back, kept only because it was the last
+            report the Signature listed. It counts for no Cause verdict, and the Signature is no
+            longer returned by search.
 
   securitySchemes:
     bearerAuth:

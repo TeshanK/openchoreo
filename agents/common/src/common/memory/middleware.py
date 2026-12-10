@@ -69,7 +69,11 @@ def _search_by_symptoms_tool(
             top_k=top_k,
             embedder=embedder,
         )
-        logger.info("search_by_symptoms returned %d hints", len(hits))
+        logger.info(
+            "search_by_symptoms returned %d hints, %d ruled out",
+            len(hits.hints),
+            len(hits.ruled_out),
+        )
         return json.dumps(hints_view(hits))
 
     return StructuredTool.from_function(
@@ -78,7 +82,8 @@ def _search_by_symptoms_tool(
         description=(
             "Search this project's incident memory for past failures with similar symptoms. "
             "Call it once you have seen the symptoms. Returns up to "
-            f"{top_k} Hints with their root cause, Origin, Remediations and RCA report ids."
+            f"{top_k} Hints with their root cause, Origin, Remediations and RCA report ids, "
+            "and apart from them, under ruled_out, causes engineers marked wrong."
         ),
     )
 
@@ -101,7 +106,9 @@ def _search_by_cause_tool(
             top_k=top_k,
             embedder=embedder,
         )
-        logger.info("search_by_cause returned %d hints", len(hits))
+        logger.info(
+            "search_by_cause returned %d hints, %d ruled out", len(hits.hints), len(hits.ruled_out)
+        )
         return json.dumps(hints_view(hits))
 
     return StructuredTool.from_function(
@@ -111,7 +118,8 @@ def _search_by_cause_tool(
             "Search this project's incident memory for a candidate root cause. Call it once "
             f"you have a hypothesis. Returns up to {top_k} Hints, one per past cause, each "
             "listing the Remediations engineers applied or dismissed and whether they worked, "
-            "with RCA report ids. A Remediation that didn't work is a negative Hint."
+            "with RCA report ids. A Remediation that didn't work is a negative Hint, and so is "
+            "a cause engineers marked wrong, returned apart under ruled_out."
         ),
     )
 

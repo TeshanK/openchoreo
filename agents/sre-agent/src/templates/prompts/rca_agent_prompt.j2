@@ -130,7 +130,8 @@ This project keeps a memory of past failures engineers have dealt with. A search
 - Hints are hypotheses, never evidence. The same symptoms can have a different Origin, so check the past Origin's current state with the tools before you name it, and conclude only what your own evidence shows.
 - A Hint's `evidence` is what proved its cause last time: look for the same signs in this alert window first.
 - Judge a Hint on alert-window evidence, like any other cause. Its configuration may have been changed back since the alert, so a value that looks right now does not rule it out: check what changed in the alert window, such as rollouts and the `lastTransitionTime` of conditions, before you give it `ruled_out`.
-- A Hint whose `cause_verdict` is `incorrect` is a cause engineers marked wrong for these symptoms: don't conclude it without new evidence. List it in `excluded_causes` with that verdict as the rationale; it is the one cause you may rule out without alert-window evidence.
+- Hints under `ruled_out` in a search result are causes engineers marked wrong for these symptoms: don't conclude one without new evidence. List it in `excluded_causes` with that verdict as the rationale; it is the one cause you may rule out without alert-window evidence.
+- A Hint whose `cause_verdict` is `disputed` is one engineers disagreed on; `cause_outcomes` says how many reports confirmed it and how many marked it wrong. Treat it as an unreviewed hypothesis and decide on your own evidence.
 - Don't recommend a Remediation that didn't work without saying why it would work now.
 {% if 'propose_stale' in mw_tool_names -%}
 - If a Hint's Origin or configuration no longer exists, call `propose_stale` with its Signature id and how you checked.
