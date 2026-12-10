@@ -60,6 +60,8 @@ class SignatureDraft(BaseModel):
     symptom_text: str
     cause_text: str
     remediation: Remediation | None = None
+    # Kind-specific payload. A list of strings under "evidence" (what proved the cause)
+    # is returned with each search hit.
     body: dict[str, Any] = Field(default_factory=dict)
 
 

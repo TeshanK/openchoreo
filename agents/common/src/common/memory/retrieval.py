@@ -79,6 +79,7 @@ class SearchHit(BaseModel):
     origins: list[str]
     remediations: list[HitRemediation]
     report_ids: list[str]
+    evidence: list[str]  # what proved the cause: the best Signature's body["evidence"]
 
 
 def hints_view(hits: list[SearchHit]) -> dict[str, Any]:
@@ -196,6 +197,7 @@ def _hit(members: list[tuple[float, Signature]]) -> SearchHit:
             if s.remediation
         ],
         report_ids=[ref.report_id for ref in refs],
+        evidence=list(best.body.get("evidence", [])),
     )
 
 

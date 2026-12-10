@@ -9,14 +9,17 @@ from pydantic import ValidationError
 from src.models import RCAReport, get_current_utc
 from src.models.chat_response import ChatResponse
 from src.models.rca_report import (
+    HintVerdict,
     LogEvidence,
     LogLevel,
     LogLine,
     MetricEvidence,
     NoRootCauseIdentified,
+    RCAReportWithMemory,
     Recommendations,
     RootCauseIdentified,
     TraceEvidence,
+    rca_report_model,
 )
 from src.models.remediation_result import ActionStatus, RemediationAction
 from tests.factories import (
@@ -179,3 +182,79 @@ def test_release_binding_still_accepts_env_and_files():
     )
     assert change.env[0].key == "POSTGRES_DSN"
     assert change.files[0].mount_path == "/app/"
+
+
+# ----------------------------------------------------------- memory_hints
+
+
+def test_a_report_with_memory_records_a_verdict_for_each_hint():
+    stored = {
+        **make_rca_report().model_dump(mode="json"),
+        "memory_hints": [
+            {
+                "signature_ids": ["sig-1", "sig-5"],
+                "verdict": "confirmed",
+                "note": "Same pool exhaustion.",
+            },
+            {"signature_ids": ["sig-2"], "verdict": "ruled_out", "note": "Engineers marked it wrong."},
+            {"signature_ids": ["sig-3"], "verdict": "stale", "note": "Origin no longer exists."},
+            {"signature_ids": ["sig-4"], "verdict": "not_checked", "note": "Ran out of time."},
+        ],
+    }
+
+    report = RCAReportWithMemory.model_validate(stored)
+
+    assert [(h.signature_ids, h.verdict) for h in report.memory_hints] == [
+        (["sig-1", "sig-5"], HintVerdict.CONFIRMED),
+        (["sig-2"], HintVerdict.RULED_OUT),
+        (["sig-3"], HintVerdict.STALE),
+        (["sig-4"], HintVerdict.NOT_CHECKED),
+    ]
+    assert report.model_dump(mode="json")["memory_hints"] == stored["memory_hints"]
+
+
+def test_a_report_with_memory_rejects_an_unknown_verdict():
+    with pytest.raises(ValidationError):
+        RCAReportWithMemory.model_validate(
+            {
+                **make_rca_report().model_dump(mode="json"),
+                "memory_hints": [{"signature_ids": ["sig-1"], "verdict": "maybe", "note": ""}],
+            }
+        )
+
+
+def test_a_memory_hint_names_at_least_one_signature():
+    with pytest.raises(ValidationError):
+        RCAReportWithMemory.model_validate(
+            {
+                **make_rca_report().model_dump(mode="json"),
+                "memory_hints": [{"signature_ids": [], "verdict": "confirmed", "note": ""}],
+            }
+        )
+
+
+def test_an_older_stored_report_without_memory_hints_still_loads():
+    older = make_rca_report().model_dump(mode="json")
+    assert "memory_hints" not in older
+
+    assert RCAReportWithMemory.model_validate(older).memory_hints == []
+    assert RCAReport.model_validate(older).summary == older["summary"]
+
+
+def test_a_report_with_memory_hints_still_loads_as_a_plain_report():
+    stored = {
+        **make_rca_report().model_dump(mode="json"),
+        "memory_hints": [{"signature_ids": ["sig-1"], "verdict": "confirmed", "note": "x"}],
+    }
+    assert isinstance(RCAReport.model_validate(stored).result, RootCauseIdentified)
+
+
+def test_the_report_schema_is_unchanged_with_memory_off():
+    assert rca_report_model(memory_enabled=False) is RCAReport
+    assert "memory_hints" not in RCAReport.model_json_schema()["properties"]
+
+
+def test_the_report_schema_asks_for_memory_hints_with_memory_on():
+    model = rca_report_model(memory_enabled=True)
+    assert model is RCAReportWithMemory
+    assert "memory_hints" in model.model_json_schema()["properties"]

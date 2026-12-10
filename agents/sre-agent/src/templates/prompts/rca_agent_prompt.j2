@@ -117,6 +117,27 @@ The investigation is one pass repeated on each component you reach: **telemetry,
 4. When telemetry names another component as the cause, follow it. An RCA that says "A failed because B returned errors" without investigating B is incomplete. If the named dependency is outside the project, record it as an external dependency issue rather than querying it. Where dependencies are not declared at all, project-level logs around the alert can still show siblings failing together
 5. A **Resource**'s own pods are not observable through the telemetry tools, so reach it through `list_resource_release_bindings` + `get_resource_release_binding`. Its configuration or readiness is a valid, well evidenced root cause without any pod telemetry
 
+{% set mw_tool_names = (middleware_tools or [])|map(attribute='name')|list -%}
+{% set memory_on = 'search_by_symptoms' in mw_tool_names or 'search_by_cause' in mw_tool_names -%}
+{% if memory_on %}## INCIDENT MEMORY
+This project keeps a memory of past failures engineers have dealt with. A search returns **Hints**: past Signatures, each a symptom, root cause and Remediation with whether engineers found the cause right and whether the Remediation worked.
+{% if 'search_by_symptoms' in mw_tool_names -%}
+- Once you have seen the symptoms, call `search_by_symptoms` with them in your own words plus a key error line.
+{% endif -%}
+{% if 'search_by_cause' in mw_tool_names -%}
+- Once you have a candidate cause, call `search_by_cause` with it to see which Remediations worked and which didn't.
+{% endif -%}
+- Hints are hypotheses, never evidence. The same symptoms can have a different Origin, so check the past Origin's current state with the tools before you name it, and conclude only what your own evidence shows.
+- A Hint's `evidence` is what proved its cause last time: look for the same signs in this alert window first.
+- Judge a Hint on alert-window evidence, like any other cause. Its configuration may have been changed back since the alert, so a value that looks right now does not rule it out: check what changed in the alert window, such as rollouts and the `lastTransitionTime` of conditions, before you give it `ruled_out`.
+- A Hint whose `cause_verdict` is `incorrect` is a cause engineers marked wrong for these symptoms: don't conclude it without new evidence. List it in `excluded_causes` with that verdict as the rationale; it is the one cause you may rule out without alert-window evidence.
+- Don't recommend a Remediation that didn't work without saying why it would work now.
+{% if 'propose_stale' in mw_tool_names -%}
+- If a Hint's Origin or configuration no longer exists, call `propose_stale` with its Signature id and how you checked.
+{% endif -%}
+- Record a verdict for every Hint in `memory_hints`, one entry per Hint with its `signature_ids`: `confirmed` when your evidence shows the past cause holds here, `ruled_out` when it does not, or engineers marked it `incorrect` and you found no new evidence for it, `stale` when its Origin or configuration no longer exists, `not_checked` when you did not check it.
+
+{% endif -%}
 ## BEFORE PRODUCING YOUR FINAL REPORT
 You MUST NOT produce your report until all of the following are true:
 - You examined logs, metrics, or traces for the alerting component
@@ -126,6 +147,9 @@ You MUST NOT produce your report until all of the following are true:
 {% endif -%}
 - Every cause you ruled out was ruled out on alert-window evidence, not on current object state alone. Where a condition was your reason, you compared its `lastTransitionTime` with the alert timestamp first
 - Your root causes identify the origin of the failure — whether that is the alerting component itself or an upstream dependency
+{% if memory_on -%}
+- Every Hint memory search returned has a verdict in `memory_hints`
+{% endif -%}
 If any condition is not met, continue investigating.
 
 ## OUTPUT FORMATTING

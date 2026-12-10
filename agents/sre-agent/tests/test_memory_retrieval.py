@@ -188,6 +188,10 @@ async def test_hit_format(store):
                 _ref("report-2", source="manual", at=AT + timedelta(days=2)),
             ],
             last_seen_at=AT + timedelta(days=2),
+            body={
+                "root_cause": {"summary": "x", "analysis": "y"},
+                "evidence": ["orders-db logged `too many connections` at 10:02"],
+            },
         )
     )
 
@@ -206,7 +210,16 @@ async def test_hit_format(store):
             {"action": "Raise max_connections", "decision": "dismissed", "result": "result unknown"}
         ],
         "report_ids": ["report-1", "report-2"],
+        "evidence": ["orders-db logged `too many connections` at 10:02"],
     }
+
+
+async def test_a_hit_without_recorded_evidence_has_none(store):
+    await store.add(_signature("db", origins=["orders-db"]))
+
+    [hit] = await search_by_symptoms(store, SHOP, "incident", SymptomQuery(component="orders-db"))
+
+    assert hit.evidence == []
 
 
 # ------------------------------------------------------------------ semantic
@@ -531,6 +544,7 @@ async def test_signatures_with_the_same_cause_are_one_hit_listing_each_remediati
             },
         ],
         "report_ids": ["report-1", "report-2"],
+        "evidence": [],
     }
 
 

@@ -294,3 +294,45 @@ class RCAReport(BaseModel):
         min_length=1,
         description="Sequential steps the agent took during investigation",
     )
+
+
+class HintVerdict(StrEnum):
+    """What the Investigation found when it checked a Hint"""
+
+    CONFIRMED = "confirmed"
+    RULED_OUT = "ruled_out"
+    STALE = "stale"
+    NOT_CHECKED = "not_checked"
+
+
+class MemoryHint(BaseModel):
+    """A Hint returned by memory search, and what the Investigation did with it"""
+
+    signature_ids: list[str] = Field(
+        ...,
+        min_length=1,
+        description="The Hint's signature_ids: the Signatures that share its root cause",
+    )
+    verdict: HintVerdict = Field(
+        ...,
+        description="confirmed: the evidence shows the past cause holds here. ruled_out: it does not hold, or engineers marked it incorrect and no new evidence supports it. stale: its Origin or configuration no longer exists. not_checked: it was not checked",
+    )
+    note: str = Field(
+        ...,
+        description="One sentence on how the Hint was checked and what was found. Use backticks to highlight key info",
+    )
+
+
+class RCAReportWithMemory(RCAReport):
+    # Pydantic doesn't inherit a docstring, and it is the schema description the model sees.
+    """Complete Root Cause Analysis Report OpenChoreo incidents"""
+
+    memory_hints: list[MemoryHint] = Field(
+        default_factory=list,
+        description="One entry per Hint returned by memory search, with its verdict. Hints are hypotheses, never evidence",
+    )
+
+
+def rca_report_model(*, memory_enabled: bool) -> type[RCAReport]:
+    """The report the RCA agent produces: with memory_hints only when memory is on."""
+    return RCAReportWithMemory if memory_enabled else RCAReport

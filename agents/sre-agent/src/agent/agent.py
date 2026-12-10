@@ -42,7 +42,7 @@ from src.helpers import AlertScope
 from src.logging_config import request_id_context
 from src.memory.service import memory_investigation_middleware
 from src.models import ChatResponse, RCAReport
-from src.models.rca_report import RootCauseIdentified
+from src.models.rca_report import RootCauseIdentified, rca_report_model
 from src.models.remediation_result import RemediationResult
 from src.templates import render
 
@@ -110,18 +110,21 @@ class Agent:
 
         logger.debug("Total tools: %d — %s", len(tools), [t.name for t in tools])
 
+        middleware: list[AgentMiddleware] = [m() for m in self._middleware_classes]
+        if scope is not None and report_id is not None:
+            middleware.extend(build(scope, report_id) for build in self._investigation_middleware)
+
         template_context = {
             "tools": tools,
             "observability_tools": [t for t in tools if t.name in OBSERVABILITY_TOOLS],
             "openchoreo_tools": [t for t in tools if t.name in OPENCHOREO_TOOLS],
+            # Tools registered by middleware, such as the memory tools, for the prompt to describe.
+            "middleware_tools": [t for m in middleware for t in getattr(m, "tools", [])],
             **extensions.prompt_context(),
         }
         if context:
             template_context.update(context)
 
-        middleware: list[AgentMiddleware] = [m() for m in self._middleware_classes]
-        if scope is not None and report_id is not None:
-            middleware.extend(build(scope, report_id) for build in self._investigation_middleware)
         if self._use_summarization:
             middleware.append(SummarizationMiddleware(model=self.model, trigger=("fraction", 0.8)))
 
@@ -167,7 +170,7 @@ RCA_AGENT = Agent(
         OutputTransformerMiddleware,
         TodoListMiddleware,
     ],
-    response_format=RCAReport,
+    response_format=rca_report_model(memory_enabled=settings.memory_enabled),
     recursion_limit=200,
     use_summarization=True,
     investigation_middleware=memory_investigation_middleware(),
@@ -381,7 +384,8 @@ async def run_analysis(
                                                     "recommendations": {
                                                         "observability_recommendations"
                                                     }
-                                                }
+                                                },
+                                                "memory_hints": True,
                                             }
                                         ),
                                     }

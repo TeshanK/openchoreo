@@ -130,6 +130,32 @@ async def test_create_builds_investigation_middleware_with_scope_and_report_id()
 
 
 @pytest.mark.asyncio
+async def test_create_gives_the_prompt_the_tools_its_middleware_registers():
+    rendered = {}
+
+    def fake_render(template, context):
+        rendered.update(context)
+        return "PROMPT"
+
+    class ToolMiddleware(AgentMiddleware):
+        def __init__(self, report_id):
+            super().__init__()
+            self.tools = [_tool(f"search_{report_id}")]
+
+    agent_obj = _make_agent(
+        tools=set(), investigation_middleware=[lambda scope, report_id: ToolMiddleware(report_id)]
+    )
+
+    with (
+        patch("src.agent.agent.create_agent", MagicMock()),
+        patch("src.agent.agent.render", fake_render),
+    ):
+        await agent_obj.create(auth=AUTH, context={"scope": SCOPE}, report_id="r1")
+
+    assert [t.name for t in rendered["middleware_tools"]] == ["search_r1"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("kwargs", [{}, {"context": {"scope": SCOPE}}, {"report_id": "r1"}])
 async def test_create_requires_scope_and_report_id_for_investigation_middleware(kwargs):
     agent_obj = _make_agent(

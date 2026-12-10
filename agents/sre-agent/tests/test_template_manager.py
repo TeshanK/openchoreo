@@ -200,3 +200,69 @@ def test_remed_prompt_matches_the_main_line_binding_without_a_release_line():
     )
     assert "none for <comp:greeter>, whose alert fired on its main line" in rendered
     assert "`main` for <comp:greeter>" not in rendered
+
+
+# ----------------------------------------------------------- incident memory
+
+_MEMORY_TOOLS = ["search_by_symptoms", "search_by_cause", "propose_stale"]
+
+
+def _render_rca(middleware_tools=None):
+    context = {"openchoreo_tools": [], "observability_tools": [], "scope": _make_scope("dev")}
+    if middleware_tools is not None:
+        context["middleware_tools"] = [_make_tool(n) for n in middleware_tools]
+    return tm.render("prompts/rca_agent_prompt.j2", context)
+
+
+def test_rca_prompt_has_no_memory_rules_with_memory_off():
+    off = _render_rca()
+    assert off == _render_rca(["write_todos"])  # other middleware tools change nothing
+    for word in ("search_by_symptoms", "search_by_cause", "propose_stale", "memory_hints", "Hint"):
+        assert word not in off
+
+
+def test_rca_prompt_gives_the_memory_rules_with_memory_on():
+    on = _render_rca(_MEMORY_TOOLS)
+    assert "## INCIDENT MEMORY" in on
+    # when to search, and with what
+    assert "`search_by_symptoms`" in on and "key error line" in on
+    assert "`search_by_cause`" in on
+    # Hints are hypotheses: check the past Origin now
+    assert "never evidence" in on
+    assert "current state" in on
+    # negative Hints
+    assert "`cause_verdict` is `incorrect`" in on and "new evidence" in on
+    # a ruled-out Hint is the one exclusion that needs no alert-window evidence
+    assert "without alert-window evidence" in on
+    assert "didn't work" in on
+    # stale Hints
+    assert "`propose_stale`" in on
+    # what the report records
+    assert "`excluded_causes`" in on
+    assert "`memory_hints`" in on
+    assert "one entry per Hint with its `signature_ids`" in on
+    for verdict in ("`confirmed`", "`ruled_out`", "`stale`", "`not_checked`"):
+        assert verdict in on
+
+
+def test_rca_prompt_judges_hints_on_alert_window_evidence():
+    on = _render_rca(_MEMORY_TOOLS)
+    memory = on.split("## INCIDENT MEMORY")[1].split("## BEFORE PRODUCING YOUR FINAL REPORT")[0]
+    # a reverted change must not rule a Hint out
+    assert "alert-window evidence" in memory
+    assert "changed back" in memory
+    # a Hint's recorded evidence says what to look for
+    assert "Hint's `evidence`" in memory
+
+
+def test_rca_prompt_leaves_out_the_stale_rule_without_propose_stale():
+    rendered = _render_rca(["search_by_symptoms", "search_by_cause"])
+    assert "`search_by_symptoms`" in rendered
+    assert "propose_stale" not in rendered
+
+
+def test_rca_prompt_requires_a_verdict_for_every_hint_before_the_report():
+    on = _render_rca(_MEMORY_TOOLS)
+    after_heading = on.split("## BEFORE PRODUCING YOUR FINAL REPORT")[1]
+    checklist = after_heading.split("## OUTPUT FORMATTING")[0]
+    assert "`memory_hints`" in checklist

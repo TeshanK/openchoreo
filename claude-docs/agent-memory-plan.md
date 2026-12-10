@@ -149,7 +149,7 @@ Embedding failures don't block recording: the Signature is stored without embedd
 - Signatures with the same cause are grouped into one hit, listing each Remediation with its result.
 - Stale Signatures are never returned. k = 3.
 
-A hit: Signature ids, Cause verdict, how many reports (labelled alert or manual) and the last date, short symptoms, root cause, Origin, Remediations with decision and result ("result unknown" until an engineer sets it), and report links.
+A hit: Signature ids, Cause verdict, how many reports (labelled alert or manual) and the last date, short symptoms, root cause, Origin, Remediations with decision and result ("result unknown" until an engineer sets it), report links, and `evidence`: what proved the cause, from the best Signature's `body["evidence"]` (added in AGE-12, so the agent knows what to look for).
 
 ## 5. SRE agent integration (`agents/sre-agent`)
 
@@ -160,13 +160,15 @@ A hit: Signature ids, Cause verdict, how many reports (labelled alert or manual)
   - `Ref.alert_id` comes from the stored report row's `alert_id`, which the observer supplied, not from the LLM's echo. The RCA receives the observer's alert id, not the Incident's own id. A manual RCA's report row holds a locally made `manual-…` id: the converter sets `source: manual` and leaves `alert_id` empty instead of storing it.
   - `remediation.target`: from the report's `recommended_actions` change (target kind, release binding, changed fields).
 - **Report actions**: when an action's status changes to `applied` or `dismissed` (`PUT /api/v1/rca-agent/reports/{id}`), that is a Remediation Outcome and is recorded (§3).
-- **Report model**: `RCAReport.memory_hints: list[MemoryHint]`, `MemoryHint{signature_id, verdict: confirmed | ruled_out | stale | not_checked, note}`.
+- **Report model**: `RCAReportWithMemory(RCAReport).memory_hints: list[MemoryHint]`, `MemoryHint{signature_ids, verdict: confirmed | ruled_out | stale | not_checked, note}`, one entry per Hint (a hit can group several Signatures). The subclass is the RCA agent's response format only when memory is on, so with memory off the schema and report are unchanged.
 - **Prompt** (`rca_agent_prompt.j2`, only when memory is on):
   - Once you have seen the symptoms, call `search_by_symptoms` with them in your own words plus a key error line. With a candidate cause, call `search_by_cause` to see what worked and what didn't.
   - Hints are hypotheses, never evidence. The same symptoms can have a different Origin: check the past Origin's current state before naming it.
+  - A Hint's `evidence` is what proved its cause last time: look for the same signs in this alert window first.
+  - Judge a Hint on alert-window evidence, like any other cause: its configuration may have been changed back since, so a value that looks right now does not rule it out. (Added after scenario 09 on 2026-12-10, where Hints were ruled out on current state.)
   - A "ruled out" Hint is a cause engineers marked wrong for these symptoms: don't conclude it without new evidence. Don't recommend a Remediation that didn't work without saying why it would work now.
   - If a hit's Origin or configuration no longer exists, call `propose_stale`.
-  - If a Hint is ruled out, list it in `excluded_causes`. Record a verdict for every Hint in `memory_hints`.
+  - A Hint whose `cause_verdict` is `incorrect` goes in `excluded_causes` with that verdict as the rationale; it is the one cause that may be excluded without alert-window evidence. Record a verdict for every Hint in `memory_hints`.
 - **Config** (`src/config.py`): `memory_enabled` (default false), `memory_record` (default true), `memory_db_url` (default: report DB), `memory_top_k` (3), `memory_embedding_model` (empty = structured only), `memory_embedding_api_key`, `memory_embedding_base_url` (default: the RCA model's).
 - **Helm** (`install/helm/openchoreo-observability-plane`): `rca.memory.*` values → env vars.
 
