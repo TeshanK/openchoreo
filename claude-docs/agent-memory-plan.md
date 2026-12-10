@@ -13,7 +13,7 @@ Evaluation is planned separately and is not part of this plan.
 | Judgements | Two separate fields: **Cause verdict** (unreviewed / correct / incorrect) and **Remediation result** (unknown / worked / didn't work). |
 | When it is recorded | Only on an engineer **Outcome** on an RCA report: Remediation applied, Remediation dismissed, cause confirmed, cause marked wrong. Never at the end of an Investigation. |
 | Remediation result | Set later by an engineer, separately from the Outcome that recorded the Remediation. |
-| Matching | Structured (project, kind, Origin, alert rule, Remediation target and change) plus fuzzy (symptom and cause embeddings, and an LLM same-cause judge). |
+| Matching | Structured (project, kind, Origin, alert rule, Remediation target and change) plus fuzzy (symptom and cause embeddings). The same cause is the rule `search_by_cause` groups by, so one rule decides it in search and recording; no LLM call. |
 | Lifecycle | Merging two Signatures and marking one **Stale** are **Proposals** that an engineer approves. Nothing is deleted for being old. |
 | Hints | Search hits are hypotheses, never evidence. Positive Hints (cause not ruled out, Remediation not failed) and negative Hints (cause incorrect, Remediation didn't work) are both returned, labelled. The report records a verdict for each Hint (`memory_hints`). |
 | Search tools | `search_by_symptoms` (once symptoms are seen) and `search_by_cause` (once there is a hypothesis; returns the cause's Remediations and results). No prefetch. |
@@ -88,7 +88,7 @@ Rules:
 | `store.py` | `MemoryStore` interface + SQLAlchemy implementation: `memory_signatures` and `memory_proposals` tables, CRUD, candidate queries by `(namespace, project, kind)`, lookup by `report_id`. JSON columns as text. |
 | `vectors.py` | Embedding storage per backend (see Storage). |
 | `embeddings.py` | An `Embedder` protocol (`async embed(texts) -> list[vector]`). No provider dependency; the agent supplies it. |
-| `recording.py` | `record_outcome(outcome, draft)`: applies an Outcome (see §3). Takes an agent-supplied `same_cause(a, b) -> bool` judge. |
+| `recording.py` | `record_outcome(outcome, draft)`: applies an Outcome (see §3). |
 | `matching.py` | Which Signature a draft matches (see §3). |
 | `retrieval.py` | `search_by_symptoms`, `search_by_cause`: scope filter → score → minimum score → top-k, positive and negative Hints labelled. |
 | `proposals.py` | Raising, deduplicating and deciding Proposals. |
@@ -117,7 +117,7 @@ An Outcome arrives (§6) with the report id. The agent's converter turns the sto
 **Matching a draft to an existing Signature** (all must hold):
 1. **Structured**: same project and kind; `origins` overlap; for a Remediation draft, the same Remediation `target` (target kind, name and changed fields), or both without a Remediation.
 2. **Symptom**: same alert rule key (alert-started reports only), or symptom similarity above the floor.
-3. **Cause**: shortlist by cause similarity (embeddings), then the agent's `same_cause` LLM judge yes/no.
+3. **Cause**: the same cause as `search_by_cause` groups: cause embeddings of one model at least 0.75 alike, or without them the same cause text ignoring case and spacing. (Changed 2026-12-09 from an LLM same-cause judge: Origin and Remediation target already have to match, the rule is the one search uses, and report updates make no LLM call. The report's `memory_hints` can add the agent's own judgement later.)
 
 Stale Signatures are candidates (a match brings them back).
 
@@ -159,7 +159,6 @@ A hit: Signature ids, Cause verdict, how many reports (labelled alert or manual)
   - `cause_text`: top root cause summary + Origin.
   - `Ref.alert_id` comes from the stored report row's `alert_id`, which the observer supplied, not from the LLM's echo. The RCA receives the observer's alert id, not the Incident's own id. A manual RCA's report row holds a locally made `manual-…` id: the converter sets `source: manual` and leaves `alert_id` empty instead of storing it.
   - `remediation.target`: from the report's `recommended_actions` change (target kind, release binding, changed fields).
-- **Same-cause judge**: one cheap LLM call with the two causes and Origins.
 - **Report actions**: when an action's status changes to `applied` or `dismissed` (`PUT /api/v1/rca-agent/reports/{id}`), that is a Remediation Outcome and is recorded (§3).
 - **Report model**: `RCAReport.memory_hints: list[MemoryHint]`, `MemoryHint{signature_id, verdict: confirmed | ruled_out | stale | not_checked, note}`.
 - **Prompt** (`rca_agent_prompt.j2`, only when memory is on):
@@ -226,7 +225,7 @@ MCP (`src/mcp_server.py`): `list_incident_signatures`, `get_incident_signature`,
 ## 10. Phases
 
 1. **Shared module on SQLite**: models, store, recording Outcomes and matching, structured and semantic retrieval, middleware with the search tools, tests with a fake embedder.
-2. **SRE agent integration**: converter, same-cause judge, recording on report action updates, the cause Outcome endpoint with authz, prompt rules, `memory_hints`, config.
+2. **SRE agent integration**: converter, recording on report action updates, the cause Outcome endpoint with authz, prompt rules, `memory_hints`, config.
 3. **pgvector store**: the backend from here on; Helm values.
 4. **Results and Proposals**: Remediation results, notes, `propose_stale` decisions and merge Proposal decisions, read REST and MCP with authz.
 5. **Portal assistant**: MCP tools and prompt.

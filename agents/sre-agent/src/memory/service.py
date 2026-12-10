@@ -91,10 +91,10 @@ async def record_action_outcomes(
                 continue
             signature = await record_outcome(get_memory_store(), *outcome, embedder=get_embedder())
             logger.info(
-                "Recorded Signature %s from report %s action %d",
-                signature.id,
+                "Recorded report %s action %d in Signature %s",
                 stored.get("reportId"),
                 index,
+                signature.id,
             )
         except Exception:
             logger.exception(

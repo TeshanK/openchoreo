@@ -10,7 +10,7 @@ Evaluation, and the run-reliability fixes it needs (retry on `APIConnectionError
 |---|---|
 | `Signature`, `Proposal` models; SQLite store in the report DB | pgvector store (phase 3) |
 | Recording Outcomes: Remediation applied/dismissed (report action update), cause confirmed/marked wrong (new endpoint, with authz) | Remediation results, notes, deciding Proposals, read REST/MCP (phase 4) |
-| Matching: structured keys + symptom and cause similarity + LLM same-cause judge; attach, new Signature, or attach + merge Proposal | Portal assistant (phase 5), Backstage (phase 6), Helm values (phase 3) |
+| Matching: structured keys + symptom similarity + the same-cause rule search uses; attach, new Signature, or attach + merge Proposal | Portal assistant (phase 5), Backstage (phase 6), Helm values (phase 3) |
 | `search_by_symptoms`, `search_by_cause`, `propose_stale` via `MemoryMiddleware`, with positive and negative Hints | Kubernetes event/condition reasons as boosts |
 | `memory_hints` on the report, prompt rules | |
 
@@ -27,7 +27,7 @@ Ranking and the hit format are as in [plan §4](agent-memory-plan.md#ranking). S
 - Symptoms: cosine (0–1). Boosts: query component is an Origin +0.10; is the alerting component +0.05; same alert +0.05; cause correct +0.05; Remediation worked +0.05.
 - Cause: cosine with `cause_embedding`, plus the Origin boost.
 - Minimum: semantic ≥ 0.35 when a text was given and embeddings worked; otherwise at least one boost key must match. Ties: newest `last_seen_at`.
-- Same cause (one `search_by_cause` hit): cause embeddings of one model with cosine ≥ 0.75; without them, the same cause text ignoring case and spacing. The hit takes the best Signature's score; k counts hits.
+- Same cause (one `search_by_cause` hit, and matching an Outcome to a Signature): cause embeddings of one model with cosine ≥ 0.75; without them, the same cause text ignoring case and spacing. The hit takes the best Signature's score; k counts hits.
 - k = 3. Stale never returned; `cause_verdict: incorrect` only in the "ruled out" list.
 
 Tests (fake embedder, in-memory SQLite):
@@ -47,7 +47,7 @@ Tests (fake embedder, in-memory SQLite):
 
 ## 3. SRE agent integration
 
-As in [plan §5](agent-memory-plan.md#5-sre-agent-integration-agentssre-agent): converter (`src/memory/incident.py`), same-cause judge, recording on report action updates, the cause Outcome endpoint (`POST /api/v1/memory/reports/{report_id}/cause`, `rcareport:update`), `memory_hints` on `RCAReport`, prompt rules, and config (`memory_enabled`, `memory_record`, `memory_db_url`, `memory_top_k`, `memory_embedding_model`, `memory_embedding_api_key`, `memory_embedding_base_url`). Embedder: `OpenAIEmbeddings` from `langchain-openai` (already a dependency), wrapped to the `Embedder` protocol.
+As in [plan §5](agent-memory-plan.md#5-sre-agent-integration-agentssre-agent): converter (`src/memory/incident.py`), recording on report action updates, the cause Outcome endpoint (`POST /api/v1/memory/reports/{report_id}/cause`, `rcareport:update`), `memory_hints` on `RCAReport`, prompt rules, and config (`memory_enabled`, `memory_record`, `memory_db_url`, `memory_top_k`, `memory_embedding_model`, `memory_embedding_api_key`, `memory_embedding_base_url`). Embedder: `OpenAIEmbeddings` from `langchain-openai` (already a dependency), wrapped to the `Embedder` protocol.
 
 Tests: converter on a stored `root_cause_identified` report (and refused for the other outcomes); `alert_id` taken from the stored report row; a manual RCA records with `source: manual` and no `alert_id`; an `applied` and a `dismissed` action update each record; the cause endpoint records and checks `rcareport:update`; tools' scope binding; recording without embeddings; recording off.
 

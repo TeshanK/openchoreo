@@ -221,7 +221,7 @@ def rank_by_cause(
     """Rank Signatures given with their raw cause similarities; shared by every store.
 
     As rank_by_symptoms, with the Origin boost as the only key. Signatures with
-    the same cause (see _same_cause) are one hit, scored as its best Signature,
+    the same cause (see same_cause) are one hit, scored as its best Signature,
     listing each one's Remediation; k counts hits.
     """
     scored = [
@@ -233,7 +233,7 @@ def rank_by_cause(
     scored.sort(key=lambda pair: (pair[0], pair[1].last_seen_at), reverse=True)
     groups: list[list[tuple[float, Signature]]] = []
     for member in scored:
-        group = next((g for g in groups if _same_cause(g[0][1], member[1])), None)
+        group = next((g for g in groups if same_cause(g[0][1], member[1])), None)
         if group is None:
             groups.append([member])
         else:
@@ -241,17 +241,17 @@ def rank_by_cause(
     return [_hit(group) for group in groups[:top_k]]
 
 
-def _same_cause(a: Signature, b: Signature) -> bool:
+def same_cause(a: Signature, b: Signature) -> bool:
     """Cause embeddings of one model at least SAME_CAUSE_SIMILARITY alike; without them,
     the same cause text, ignoring case and spacing."""
     if a.embedding_model is not None and a.embedding_model == b.embedding_model:
         similarity = cosine(a.cause_embedding, b.cause_embedding)
         if similarity is not None:
             return similarity >= SAME_CAUSE_SIMILARITY
-    return _normalized(a.cause_text) == _normalized(b.cause_text)
+    return normalized(a.cause_text) == normalized(b.cause_text)
 
 
-def _normalized(text: str) -> str:
+def normalized(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 

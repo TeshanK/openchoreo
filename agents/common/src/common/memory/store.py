@@ -112,14 +112,56 @@ class MemoryStore:
             rows = (await conn.execute(stmt)).mappings().fetchall()
         return [_from_row(row) for row in rows]
 
-    async def candidates(self, scope: MemoryScope, kind: str) -> list[Signature]:
-        """Current (not Stale) Signatures of one kind in one project."""
+    async def attach(self, signature_id: str, ref: Ref) -> Signature:
+        """Add a report's Ref to a Signature, which is seen then and is current again.
+
+        A report already listed with the same Outcome is not listed twice. The
+        row is read and rewritten in one transaction, locked on Postgres, so two
+        Outcomes attaching at once can't lose a Ref. SQLite has no row locks:
+        there two simultaneous attaches to one Signature may lose one.
+        """
+        async with self.engine.begin() as conn:
+            row = (
+                (
+                    await conn.execute(
+                        select(memory_signatures)
+                        .where(memory_signatures.c.id == signature_id)
+                        .with_for_update()
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            signature = _from_row(row)
+            if not any(
+                (listed.report_id, listed.outcome) == (ref.report_id, ref.outcome)
+                for listed in signature.refs
+            ):
+                signature.refs.append(ref)
+            signature.last_seen_at = max(signature.last_seen_at, ref.at)
+            signature.stale = False
+            await conn.execute(
+                memory_signatures.update()
+                .where(memory_signatures.c.id == signature_id)
+                .values(
+                    refs=_to_row(signature)["refs"],
+                    last_seen_at=signature.last_seen_at.isoformat(),
+                    stale=False,
+                )
+            )
+        return signature
+
+    async def candidates(
+        self, scope: MemoryScope, kind: str, *, include_stale: bool = False
+    ) -> list[Signature]:
+        """Signatures of one kind in one project; current ones only unless include_stale."""
         stmt = select(memory_signatures).where(
             memory_signatures.c.namespace == scope.namespace,
             memory_signatures.c.project == scope.project,
             memory_signatures.c.kind == kind,
-            memory_signatures.c.stale.is_(False),
         )
+        if not include_stale:
+            stmt = stmt.where(memory_signatures.c.stale.is_(False))
         async with self.engine.connect() as conn:
             rows = (await conn.execute(stmt)).mappings().fetchall()
         return [_from_row(row) for row in rows]

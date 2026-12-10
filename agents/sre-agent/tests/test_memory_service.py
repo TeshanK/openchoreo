@@ -1,13 +1,14 @@
 # Copyright 2026 The OpenChoreo Authors
 # SPDX-License-Identifier: Apache-2.0
 
-"""The SRE agent's memory service: the embedder from config, and recall across wordings."""
+"""The SRE agent's memory service: the embedder from config, recording and recall."""
 
 import json
 from unittest.mock import patch
 
 import pytest
 
+from common.memory import MemoryScope
 from src.config import settings
 from src.helpers import AlertScope
 from src.memory import service
@@ -20,8 +21,11 @@ from src.models.remediation_result import ActionStatus
 from tests.factories import (
     FakeEmbedder,
     make_alert_context,
+    make_finding,
     make_rca_report,
     make_remediation_action,
+    make_root_cause,
+    make_root_cause_identified,
 )
 
 
@@ -93,11 +97,25 @@ CHECKOUT_SYMPTOM = "checkout requests fail: database connection pool exhausted"
 SAME_FAILURE = [1.0, 0.0]
 
 
-def _stored_report(report_id: str, component: str, alert_name: str, description: str) -> dict:
+def _stored_report(
+    report_id: str,
+    component: str,
+    alert_name: str,
+    description: str,
+    *,
+    origin: str = "my-service",
+    cause: str = "Memory limit too low",
+    alert_id: str | None = None,
+) -> dict:
     report = make_rca_report(
         alert_context=make_alert_context(
             component=component, alert_name=alert_name, alert_description=description
-        )
+        ),
+        result=make_root_cause_identified(
+            root_causes=[
+                make_root_cause(summary=cause, supporting_findings=[make_finding(component=origin)])
+            ]
+        ),
     ).model_dump(mode="json")
     action = make_remediation_action(
         description="Raise max_connections", status=ActionStatus.APPLIED
@@ -107,7 +125,7 @@ def _stored_report(report_id: str, component: str, alert_name: str, description:
         "observability_recommendations": [],
     }
     return {
-        "alertId": f"alert-{report_id}",
+        "alertId": alert_id or f"alert-{report_id}",
         "reportId": report_id,
         "namespace": "ns",
         "project": "p",
@@ -155,3 +173,51 @@ async def test_without_embeddings_the_other_wording_is_not_recalled(memory_on):
         await record_action_outcomes(stored, [0], by="alice")
 
     assert await _search_from_checkout(None) == []
+
+
+# ------------------------------------------------------------------ matching
+
+
+async def _record(*stored: dict) -> None:
+    with patch("src.memory.service.get_embedder", return_value=None):
+        for report in stored:
+            await record_action_outcomes(report, [0], by="alice")
+
+
+async def _report_ids_by_signature(store) -> list[list[str]]:
+    signatures = await store.candidates(MemoryScope(namespace="ns", project="p"), "incident")
+    return sorted([ref.report_id for ref in s.refs] for s in signatures)
+
+
+async def test_the_same_origin_cause_and_remediation_twice_is_one_signature_and_a_decoy_another(
+    memory_on,
+):
+    await _record(
+        _stored_report("r-1", "orders-api", "High error rate", "500s", origin="orders-db"),
+        _stored_report("r-2", "orders-api", "High error rate", "500s", origin="orders-db"),
+        _stored_report("r-decoy", "orders-api", "High error rate", "500s", origin="payments-db"),
+    )
+
+    assert await _report_ids_by_signature(memory_on) == [["r-1", "r-2"], ["r-decoy"]]
+
+
+async def test_a_different_cause_at_the_same_origin_is_a_new_signature(memory_on):
+    await _record(
+        _stored_report("r-1", "orders-api", "High error rate", "500s", cause="Pool exhausted"),
+        _stored_report("r-2", "orders-api", "High error rate", "500s", cause="Disk is full"),
+    )
+
+    assert await _report_ids_by_signature(memory_on) == [["r-1"], ["r-2"]]
+
+
+async def test_two_manual_rcas_never_match_on_their_synthetic_alert(memory_on):
+    await _record(
+        _stored_report(
+            "r-1", "orders-api", "manual-rca-trigger", "Orders are slow", alert_id="manual-1"
+        ),
+        _stored_report(
+            "r-2", "orders-api", "manual-rca-trigger", "Login fails", alert_id="manual-2"
+        ),
+    )
+
+    assert await _report_ids_by_signature(memory_on) == [["r-1"], ["r-2"]]
