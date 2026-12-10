@@ -4,7 +4,7 @@
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Discriminator, Field
+from pydantic import BaseModel, Discriminator, Field, field_validator
 
 
 class ConfidenceLevel(StrEnum):
@@ -23,6 +23,21 @@ class LogLevel(StrEnum):
     INFO = "INFO"
     DEBUG = "DEBUG"
     UNDEFINED = "UNDEFINED"
+
+
+# Other names models and log sources use for the levels above, including Kubernetes
+# event types (Normal, Warning). Anything else becomes UNDEFINED.
+_LOG_LEVEL_ALIASES = {
+    "WARNING": LogLevel.WARN,
+    "NORMAL": LogLevel.INFO,
+    "INFORMATION": LogLevel.INFO,
+    "NOTICE": LogLevel.INFO,
+    "ERR": LogLevel.ERROR,
+    "FATAL": LogLevel.ERROR,
+    "CRITICAL": LogLevel.ERROR,
+    "PANIC": LogLevel.ERROR,
+    "TRACE": LogLevel.DEBUG,
+}
 
 
 class NoRootCauseOutcome(StrEnum):
@@ -83,6 +98,17 @@ class LogLine(BaseModel):
     timestamp: str = Field(..., description="ISO 8601 timestamp when the log was emitted")
     level: LogLevel = Field(..., description="Log severity level")
     log: str = Field(..., description="The log message content")
+
+    @field_validator("level", mode="before")
+    @classmethod
+    def _known_level(cls, value: object) -> object:
+        """Map another name for a level to a known one, so one odd line can't fail a report."""
+        if not isinstance(value, str):
+            return value
+        name = value.strip().upper()
+        if name in LogLevel.__members__:
+            return LogLevel[name]
+        return _LOG_LEVEL_ALIASES.get(name, LogLevel.UNDEFINED)
 
 
 class LogEvidence(BaseModel):

@@ -77,6 +77,61 @@ def test_evidence_discriminator_resolves_each_type():
     assert trace.evidence.type == "trace"
 
 
+@pytest.mark.parametrize(
+    ("given", "level"),
+    [
+        ("WARNING", LogLevel.WARN),
+        ("warn", LogLevel.WARN),
+        ("Normal", LogLevel.INFO),  # Kubernetes event type
+        ("NORMAL", LogLevel.INFO),
+        ("Warning", LogLevel.WARN),  # Kubernetes event type
+        ("information", LogLevel.INFO),
+        ("NOTICE", LogLevel.INFO),
+        ("err", LogLevel.ERROR),
+        ("FATAL", LogLevel.ERROR),
+        ("CRITICAL", LogLevel.ERROR),
+        ("panic", LogLevel.ERROR),
+        ("TRACE", LogLevel.DEBUG),
+        (" error ", LogLevel.ERROR),
+        ("INFO", LogLevel.INFO),
+        ("", LogLevel.UNDEFINED),
+        ("chatty", LogLevel.UNDEFINED),
+    ],
+)
+def test_log_line_maps_other_level_names_to_the_known_levels(given, level):
+    line = LogLine(timestamp="2026-12-10T07:44:54Z", level=given, log="x")
+    assert line.level is level
+
+
+def test_a_report_with_kubernetes_event_levels_still_validates():
+    report = make_rca_report().model_dump(mode="json")
+    report["result"]["root_causes"][0]["supporting_findings"][0]["evidence"] = {
+        "type": "log",
+        "log_lines": [
+            {"timestamp": "2026-12-10T07:44:54Z", "level": "Normal", "log": "Pulled image"},
+            {"timestamp": "2026-12-10T07:44:55Z", "level": "Warning", "log": "BackOff"},
+        ],
+    }
+    levels = [
+        line.level
+        for line in RCAReport.model_validate(report)
+        .result.root_causes[0]
+        .supporting_findings[0]
+        .evidence.log_lines
+    ]
+    assert levels == [LogLevel.INFO, LogLevel.WARN]
+
+
+def test_the_log_level_schema_still_lists_only_the_known_levels():
+    assert LogLine.model_json_schema()["$defs"]["LogLevel"]["enum"] == [
+        "ERROR",
+        "WARN",
+        "INFO",
+        "DEBUG",
+        "UNDEFINED",
+    ]
+
+
 def test_log_evidence_requires_at_least_one_line():
     with pytest.raises(ValidationError):
         LogEvidence(log_lines=[])
@@ -196,7 +251,11 @@ def test_a_report_with_memory_records_a_verdict_for_each_hint():
                 "verdict": "confirmed",
                 "note": "Same pool exhaustion.",
             },
-            {"signature_ids": ["sig-2"], "verdict": "ruled_out", "note": "Engineers marked it wrong."},
+            {
+                "signature_ids": ["sig-2"],
+                "verdict": "ruled_out",
+                "note": "Engineers marked it wrong.",
+            },
             {"signature_ids": ["sig-3"], "verdict": "stale", "note": "Origin no longer exists."},
             {"signature_ids": ["sig-4"], "verdict": "not_checked", "note": "Ran out of time."},
         ],
