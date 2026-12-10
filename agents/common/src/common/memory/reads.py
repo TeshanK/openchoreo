@@ -28,10 +28,12 @@ class MemoryAccessDenied(Exception):
 
 @dataclass(frozen=True)
 class KindPermissions:
-    """The PDP resource type and view action that guard one kind of Signature."""
+    """The PDP resource type and actions that guard one kind of Signature: view to read it,
+    update to change it (Outcomes, Remediation results, notes, Proposal decisions)."""
 
     resource_type: str
     view: str
+    update: str
 
 
 class MemoryReader:

@@ -6,6 +6,7 @@
 Needs the optional `memory` extra (`common[memory]`).
 """
 
+from common.memory.edits import MemoryEditor, RemediationResultRefused
 from common.memory.embeddings import Embedder
 from common.memory.middleware import MemoryMiddleware
 from common.memory.models import (
@@ -15,6 +16,7 @@ from common.memory.models import (
     Proposal,
     Ref,
     Remediation,
+    SettableRemediationResult,
     Signature,
     SignatureDraft,
 )
@@ -53,6 +55,7 @@ __all__ = [
     "HitRemediation",
     "KindPermissions",
     "MemoryAccessDenied",
+    "MemoryEditor",
     "MemoryMiddleware",
     "MemoryReader",
     "MemoryScope",
@@ -62,8 +65,10 @@ __all__ = [
     "ProposalRefused",
     "Ref",
     "Remediation",
+    "RemediationResultRefused",
     "SearchHit",
     "SearchResult",
+    "SettableRemediationResult",
     "Signature",
     "SignatureDraft",
     "SymptomQuery",

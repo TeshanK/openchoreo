@@ -26,7 +26,9 @@ SAME_CAUSE_SIMILARITY = 0.75
 HINTS_NOTE = (
     "Hints are past Signatures from this project: hypotheses to check, never evidence. "
     "The same symptoms can have a different Origin. Hints under ruled_out are causes "
-    "engineers marked wrong for these symptoms: don't conclude one without new evidence."
+    "engineers marked wrong for these symptoms: don't conclude one without new evidence. "
+    "A Remediation that didn't work is a negative Hint: don't recommend it again without "
+    "saying why it would work now."
 )
 
 _RESULT_LABELS = {"unknown": "result unknown", "worked": "worked", "didnt_work": "didn't work"}

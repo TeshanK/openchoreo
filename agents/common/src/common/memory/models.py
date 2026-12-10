@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 # disputed: the Signature's reports disagree, some confirming its cause, some marking it wrong.
 CauseVerdict = Literal["unreviewed", "correct", "incorrect", "disputed"]
 RemediationResult = Literal["unknown", "worked", "didnt_work"]
+# What an engineer can set a Remediation result to, once the Remediation has had time to work.
+SettableRemediationResult = Literal["worked", "didnt_work"]
 OutcomeKind = Literal[
     "remediation_applied", "remediation_dismissed", "cause_confirmed", "cause_marked_wrong"
 ]

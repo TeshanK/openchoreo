@@ -57,6 +57,8 @@ from common.memory import (
     MemoryAccessDenied,
     MemoryReader,
     MemoryScope,
+    RemediationResultRefused,
+    SettableRemediationResult,
     SymptomQuery,
     hints_view,
     signature_view,
@@ -522,6 +524,40 @@ async def search_incident_signatures(
         SymptomQuery(symptoms=query, component=component, alert=alert),
     )
     return hints_view(hits)
+
+
+# ---------------------------------------------------------------------------
+# Incident memory (write)
+# ---------------------------------------------------------------------------
+
+
+@mcp_server.tool()
+async def set_remediation_result(
+    signature_id: Annotated[
+        str, Field(min_length=1, description="Signature id from a list or search result.")
+    ],
+    result: Annotated[
+        SettableRemediationResult,
+        Field(description="Whether the applied Remediation worked."),
+    ],
+) -> dict[str, Any]:
+    """Record whether an incident memory Signature's applied Remediation worked, once its
+    effect is known. Only for a Signature whose Remediation was applied, not dismissed.
+
+    The SRE agent's memory search then shows it as worked, or as a Remediation that
+    didn't work (a negative Hint). Needs rcareport:update on the Signature's project.
+    """
+    try:
+        signature = await memory_service.memory_editor(_authorize).set_remediation_result(
+            signature_id, result
+        )
+    except MemoryAccessDenied as e:
+        raise _MCPAuthzError(f"FORBIDDEN: {e}") from e
+    except RemediationResultRefused as e:
+        raise ValueError(f"REFUSED: {e}") from e
+    if signature is None:
+        raise _MCPNotFoundError(f"Signature not found: {signature_id}")
+    return signature_view(signature)
 
 
 # ---------------------------------------------------------------------------

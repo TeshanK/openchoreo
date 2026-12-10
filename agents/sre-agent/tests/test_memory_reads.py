@@ -23,7 +23,11 @@ from tests.factories import FakeEmbedder
 AT = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
 SHOP = MemoryScope(namespace="ns", project="shop")
 BILLING = MemoryScope(namespace="ns", project="billing")
-PERMISSIONS = {"incident": KindPermissions(resource_type="rcareport", view="rcareport:view")}
+PERMISSIONS = {
+    "incident": KindPermissions(
+        resource_type="rcareport", view="rcareport:view", update="rcareport:update"
+    )
+}
 
 
 class Denied(Exception):

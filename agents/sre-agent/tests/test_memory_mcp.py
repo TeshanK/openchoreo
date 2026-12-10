@@ -55,15 +55,17 @@ def _signature(sig_id: str, **overrides) -> Signature:
 
 @pytest.fixture
 def pdp():
-    """The PDP client: allows rcareport:view on project shop only."""
+    """The PDP client: allows the actions in its `allowed` (rcareport:view at first) on
+    project shop only."""
 
     async def evaluate(request, token):
         return Decision(
-            decision=request.action == "rcareport:view"
+            decision=request.action in client.allowed
             and request.resource.hierarchy.project == "shop"
         )
 
     client = MagicMock()
+    client.allowed = {"rcareport:view"}
     client.evaluate = AsyncMock(side_effect=evaluate)
     with patch("src.mcp_server.get_authz_client", return_value=client):
         yield client
@@ -77,6 +79,7 @@ def embedder():
 @pytest.fixture(autouse=True)
 def memory_on(monkeypatch, memory_store, pdp, embedder):
     monkeypatch.setattr(settings, "memory_enabled", True)
+    monkeypatch.setattr(settings, "memory_record", True)
     subject = mcp_module._subject_ctx.set(
         SubjectContext(type="user", entitlementClaim="sub", entitlementValues=["u1"])
     )
@@ -198,3 +201,76 @@ async def test_memory_tools_say_memory_is_off(memory_on, monkeypatch):
 
     with pytest.raises(ToolError, match="not enabled"):
         await _call("list_incident_signatures", namespace="ns", project="shop")
+
+
+async def test_set_remediation_result_marks_an_applied_remediation(memory_on, pdp):
+    pdp.allowed.add("rcareport:update")
+    await memory_on.add(_signature("shop-1"))
+
+    result = await _call("set_remediation_result", signature_id="shop-1", result="didnt_work")
+
+    assert result["remediation_result"] == "didnt_work"
+    assert "cause_embedding" not in result
+    assert (await memory_on.get("shop-1")).remediation_result == "didnt_work"
+    assert _checked(pdp) == [("rcareport:update", "shop")]
+
+
+@pytest.mark.parametrize(
+    "remediation",
+    [
+        Remediation(
+            action="Raise max_connections", target={"name": "orders-db"}, decision="dismissed"
+        ),
+        None,
+    ],
+    ids=["dismissed", "no-remediation"],
+)
+async def test_set_remediation_result_is_refused_for_a_remediation_not_applied(
+    memory_on, pdp, remediation
+):
+    pdp.allowed.add("rcareport:update")
+    await memory_on.add(_signature("shop-1", remediation=remediation))
+
+    with pytest.raises(ToolError, match="no applied Remediation"):
+        await _call("set_remediation_result", signature_id="shop-1", result="worked")
+    assert (await memory_on.get("shop-1")).remediation_result == "unknown"
+
+
+async def test_set_remediation_result_with_view_only_access_is_forbidden(memory_on):
+    await memory_on.add(_signature("shop-1"))
+
+    with pytest.raises(ToolError, match="FORBIDDEN"):
+        await _call("set_remediation_result", signature_id="shop-1", result="worked")
+    assert (await memory_on.get("shop-1")).remediation_result == "unknown"
+
+
+async def test_set_remediation_result_without_a_project_fails_closed(memory_on, pdp):
+    pdp.allowed.add("rcareport:update")
+    await memory_on.add(_signature("no-project", project=""))
+
+    with pytest.raises(ToolError, match="FORBIDDEN"):
+        await _call("set_remediation_result", signature_id="no-project", result="worked")
+    assert pdp.evaluate.await_count == 0
+
+
+async def test_set_remediation_result_of_an_unknown_signature_is_not_found(memory_on, pdp):
+    pdp.allowed.add("rcareport:update")
+
+    with pytest.raises(ToolError, match="not found"):
+        await _call("set_remediation_result", signature_id="missing", result="worked")
+
+
+async def test_set_remediation_result_other_than_worked_or_didnt_work_is_rejected(memory_on):
+    await memory_on.add(_signature("shop-1"))
+
+    with pytest.raises(ToolError, match="validation error"):
+        await _call("set_remediation_result", signature_id="shop-1", result="unknown")
+
+
+async def test_set_remediation_result_says_recording_is_off(memory_on, pdp, monkeypatch):
+    pdp.allowed.add("rcareport:update")
+    await memory_on.add(_signature("shop-1"))
+    monkeypatch.setattr(settings, "memory_record", False)
+
+    with pytest.raises(ToolError, match="not enabled"):
+        await _call("set_remediation_result", signature_id="shop-1", result="worked")

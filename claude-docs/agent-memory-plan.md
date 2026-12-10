@@ -93,6 +93,7 @@ Rules:
 | `recording.py` | `record_outcome(outcome, draft)`: applies an Outcome (see §3). |
 | `matching.py` | Which Signature a draft matches (see §3). |
 | `retrieval.py` | `search_by_symptoms`, `search_by_cause`: scope filter → score → minimum score → top-k, positive and negative Hints labelled. |
+| `edits.py` | `MemoryEditor`: an engineer's Remediation result and notes on a Signature, each checked with the kind's update action on the Signature's project. A result is refused for a Signature without an applied Remediation. |
 | `proposals.py` | Raising, deduplicating and deciding Proposals. |
 | `middleware.py` | `MemoryMiddleware` (search tools only, see §4). |
 
@@ -182,7 +183,8 @@ A hit: Signature ids, Cause verdict with `cause_outcomes` (how many reports conf
 
 **On a Signature**:
 - `POST /api/v1/memory/signatures/{id}/remediation-result` `{result: worked|didnt_work}`: only for a Signature with an applied Remediation.
-- `POST /api/v1/memory/signatures/{id}/notes` `{note}`.
+- `POST /api/v1/memory/signatures/{id}/notes` `{note}`: by the caller, timestamped now; nothing else changes.
+- Both need recording on (404 otherwise), like the cause Outcome. A Remediation result can be changed later; it never goes back to `unknown`. (Built 2026-12-10, AGE-14.)
 
 **Proposals**: list pending ones for a project; approve or decline.
 - Approving a merge moves the absorbed Signatures' Refs and notes into the kept one and removes the absorbed ones.

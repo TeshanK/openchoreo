@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from common.auth.authz_models import ResourceHierarchy
 from common.memory import (
     Embedder,
+    MemoryEditor,
     MemoryMiddleware,
     MemoryReader,
     MemoryScope,
@@ -96,7 +97,23 @@ def memory_reader(check: HierarchyCheck) -> MemoryReader:
     """Reads for one caller, each checked on its project with check; refused while memory is off."""
     if not settings.memory_enabled:
         raise MemoryNotEnabled("Incident memory is not enabled")
+    return MemoryReader(
+        get_memory_store(),
+        PERMISSIONS,
+        _on_project(check),
+        top_k=settings.memory_top_k,
+        embedder=get_embedder(),
+    )
 
+
+def memory_editor(check: HierarchyCheck) -> MemoryEditor:
+    """Remediation results and notes for one caller, each checked on the Signature's project
+    with check; refused while recording is off."""
+    require_recording()
+    return MemoryEditor(get_memory_store(), PERMISSIONS, _on_project(check))
+
+
+def _on_project(check: HierarchyCheck) -> Callable[[str, str, MemoryScope], Awaitable[None]]:
     async def authorize(action: str, resource_type: str, scope: MemoryScope) -> None:
         await check(
             action,
@@ -104,13 +121,7 @@ def memory_reader(check: HierarchyCheck) -> MemoryReader:
             ResourceHierarchy(namespace=scope.namespace, project=scope.project),
         )
 
-    return MemoryReader(
-        get_memory_store(),
-        PERMISSIONS,
-        authorize,
-        top_k=settings.memory_top_k,
-        embedder=get_embedder(),
-    )
+    return authorize
 
 
 def recording_enabled() -> bool:

@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal, Self
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from common.auth.authz_models import ResourceHierarchy, SubjectContext
 from common.memory import (
@@ -17,6 +17,8 @@ from common.memory import (
     MemoryAccessDenied,
     MemoryReader,
     MemoryScope,
+    RemediationResultRefused,
+    SettableRemediationResult,
     signature_view,
     signatures_view,
 )
@@ -28,24 +30,29 @@ from src.memory.incident import KIND
 router = APIRouter(prefix="/api/v1/memory", tags=["Incident Memory"])
 
 
-def _reader(request: Request, subject: SubjectContext) -> MemoryReader:
+def _check(request: Request, subject: SubjectContext) -> service.HierarchyCheck:
     async def check(action: str, resource_type: str, hierarchy: ResourceHierarchy) -> None:
         await auth.authorize_hierarchy(
             request, subject, action=action, resource_type=resource_type, hierarchy=hierarchy
         )
 
-    return service.memory_reader(check)
+    return check
+
+
+def _reader(request: Request, subject: SubjectContext) -> MemoryReader:
+    return service.memory_reader(_check(request, subject))
 
 
 @contextmanager
 def _memory_errors() -> Iterator[None]:
-    """Memory off is 404; a read refused without asking the PDP (fail closed) is 403; an
-    Outcome on a report memory can't record is 409."""
+    """Memory off is 404; a read or change refused without asking the PDP (fail closed) is
+    403; an Outcome on a report memory can't record, or a Remediation result for a Signature
+    without an applied Remediation, is 409."""
     try:
         yield
     except service.MemoryNotEnabled as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
-    except service.NotRecordable as e:
+    except (service.NotRecordable, RemediationResultRefused) as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
     except MemoryAccessDenied as e:
         raise HTTPException(
@@ -96,6 +103,48 @@ async def get_signature(
     """One Signature with the alerts and reports it came from (its refs)."""
     with _memory_errors():
         signature = await _reader(request, subject).get_signature(signature_id)
+    if signature is None:
+        raise HTTPException(status_code=404, detail="Signature not found")
+    return signature_view(signature)
+
+
+class RemediationResultRequest(BaseModel):
+    result: SettableRemediationResult
+
+
+@router.post("/signatures/{signature_id}/remediation-result")
+async def set_remediation_result(
+    signature_id: str,
+    body: RemediationResultRequest,
+    request: Request,
+    subject: Annotated[SubjectContext, Depends(require_authn)],
+) -> dict[str, Any]:
+    """Set whether a Signature's applied Remediation worked, once its effect is known."""
+    with _memory_errors():
+        signature = await service.memory_editor(_check(request, subject)).set_remediation_result(
+            signature_id, body.result
+        )
+    if signature is None:
+        raise HTTPException(status_code=404, detail="Signature not found")
+    return signature_view(signature)
+
+
+class NoteRequest(BaseModel):
+    note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+@router.post("/signatures/{signature_id}/notes")
+async def add_note(
+    signature_id: str,
+    body: NoteRequest,
+    request: Request,
+    subject: Annotated[SubjectContext, Depends(require_authn)],
+) -> dict[str, Any]:
+    """Add a note to a Signature, by the caller; nothing else about it changes."""
+    with _memory_errors():
+        signature = await service.memory_editor(_check(request, subject)).add_note(
+            signature_id, body.note, by=outcome_author(request)
+        )
     if signature is None:
         raise HTTPException(status_code=404, detail="Signature not found")
     return signature_view(signature)

@@ -464,6 +464,117 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /api/v1/memory/signatures/{signature_id}/remediation-result:
+    post:
+      tags:
+        - Incident Memory
+      summary: Set whether a Signature's Remediation worked
+      description: |
+        Sets the Remediation result of a Signature whose Remediation was applied, once its
+        effect is known. Only engineers set it; it can be changed later. Memory search then
+        shows the Remediation as worked, or as one that didn't work (a negative Hint).
+
+        Needs `rcareport:update` on the Signature's project; a Signature without a project is
+        denied.
+      operationId: setRemediationResult
+      parameters:
+        - name: signature_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemediationResultRequest'
+      responses:
+        '200':
+          description: The Signature with its Remediation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Signature'
+        '401':
+          description: Unauthorized - invalid or missing authentication
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Forbidden - no rcareport:update on its project, or it has no project
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Signature not found, or recording incident memory is not enabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The Signature has no Remediation, or its Remediation was dismissed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: A result other than worked or didnt_work
+
+  /api/v1/memory/signatures/{signature_id}/notes:
+    post:
+      tags:
+        - Incident Memory
+      summary: Add a note to a Signature
+      description: |
+        Adds a note by the caller (the token's subject), timestamped now. Nothing else about
+        the Signature changes.
+
+        Needs `rcareport:update` on the Signature's project; a Signature without a project is
+        denied.
+      operationId: addSignatureNote
+      parameters:
+        - name: signature_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NoteRequest'
+      responses:
+        '200':
+          description: The Signature with its notes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Signature'
+        '401':
+          description: Unauthorized - invalid or missing authentication
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Forbidden - no rcareport:update on its project, or it has no project
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Signature not found, or recording incident memory is not enabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: An empty or blank note
+
   /api/v1/memory/reports/{report_id}/cause:
     post:
       tags:
@@ -1193,6 +1304,23 @@ components:
             type: integer
 
     # --- Incident memory ---
+
+    RemediationResultRequest:
+      type: object
+      required: [result]
+      properties:
+        result:
+          type: string
+          enum: [worked, didnt_work]
+
+    NoteRequest:
+      type: object
+      required: [note]
+      properties:
+        note:
+          type: string
+          minLength: 1
+          description: The note's text; surrounding whitespace is trimmed.
 
     CauseOutcomeRequest:
       type: object

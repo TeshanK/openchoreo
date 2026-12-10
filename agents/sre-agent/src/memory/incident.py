@@ -22,7 +22,11 @@ from src.models.remediation_result import ActionStatus, RemediationAction, Resou
 AGENT = "sre-agent"
 KIND = "incident"
 # Incident memory is guarded like the RCA reports it comes from; no roles of its own.
-PERMISSIONS = {KIND: KindPermissions(resource_type="rcareport", view="rcareport:view")}
+PERMISSIONS = {
+    KIND: KindPermissions(
+        resource_type="rcareport", view="rcareport:view", update="rcareport:update"
+    )
+}
 
 # Manual RCAs (portal assistant) get a locally made alert id; see mcp_server.analyze_runtime_state.
 _MANUAL_ALERT_ID_PREFIX = "manual-"

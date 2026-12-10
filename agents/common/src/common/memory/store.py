@@ -26,7 +26,7 @@ from sqlalchemy import (
     select,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from common.memory.embeddings import cosine
 from common.memory.models import (
@@ -36,6 +36,7 @@ from common.memory.models import (
     Proposal,
     Ref,
     Remediation,
+    RemediationResult,
     Signature,
     cause_verdict_of,
     is_cause_outcome_of,
@@ -196,6 +197,38 @@ class MemoryStore:
                 )
             )
 
+    async def set_remediation_result(
+        self, signature_id: str, result: RemediationResult
+    ) -> Signature | None:
+        """Set a Signature's Remediation result; None if there is no such Signature."""
+        async with self.engine.begin() as conn:
+            row = await _locked(conn, signature_id)
+            if row is None:
+                return None
+            signature = _from_row(row)
+            signature.remediation_result = result
+            await conn.execute(
+                memory_signatures.update()
+                .where(memory_signatures.c.id == signature_id)
+                .values(remediation_result=result)
+            )
+        return signature
+
+    async def add_note(self, signature_id: str, note: Note) -> Signature | None:
+        """Add a note to a Signature; None if there is no such Signature."""
+        async with self.engine.begin() as conn:
+            row = await _locked(conn, signature_id)
+            if row is None:
+                return None
+            signature = _from_row(row)
+            signature.notes.append(note)
+            await conn.execute(
+                memory_signatures.update()
+                .where(memory_signatures.c.id == signature_id)
+                .values(notes=_to_row(signature)["notes"])
+            )
+        return signature
+
     async def candidates(
         self, scope: MemoryScope, kind: str, *, include_stale: bool = False
     ) -> list[Signature]:
@@ -338,6 +371,21 @@ class MemoryStore:
                 .where(func.json_extract(refs.c.value, "$.report_id") == report_id)
             )
         return cast(memory_signatures.c.refs, JSONB).contains([{"report_id": report_id}])
+
+
+async def _locked(conn: AsyncConnection, signature_id: str) -> Any:
+    """A Signature's row, locked until the transaction ends (Postgres; SQLite serializes writes)."""
+    return (
+        (
+            await conn.execute(
+                select(memory_signatures)
+                .where(memory_signatures.c.id == signature_id)
+                .with_for_update()
+            )
+        )
+        .mappings()
+        .fetchone()
+    )
 
 
 def _add_ref(signature: Signature, ref: Ref) -> None:
