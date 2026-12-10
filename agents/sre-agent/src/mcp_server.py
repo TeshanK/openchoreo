@@ -52,10 +52,22 @@ from common.auth.authz_models import (
     SubjectContext,
 )
 from common.auth.runtime import MissingReportHierarchy, hierarchy_from_result
+from common.memory import (
+    CauseVerdict,
+    MemoryAccessDenied,
+    MemoryReader,
+    MemoryScope,
+    SymptomQuery,
+    hints_view,
+    signature_view,
+    signatures_view,
+)
 from src.agent import run_analysis
 from src.auth import get_authz_client, require_authn
 from src.clients import get_report_backend
 from src.helpers import resolve_component_scope, resolve_project_scope, validate_time_range
+from src.memory import service as memory_service
+from src.memory.incident import KIND
 
 logger = logging.getLogger(__name__)
 
@@ -421,6 +433,94 @@ async def analyze_runtime_state(
             f"report_id='{report_id}') in 10-60 seconds for results."
         ),
     }
+
+
+# ---------------------------------------------------------------------------
+# Incident memory (read)
+# ---------------------------------------------------------------------------
+
+
+def _memory_reader() -> MemoryReader:
+    """Memory reads for the caller, each authorized like the RCA report tools."""
+    return memory_service.memory_reader(_authorize)
+
+
+@mcp_server.tool()
+async def list_incident_signatures(
+    namespace: Annotated[str, Field(min_length=1, description="OpenChoreo namespace.")],
+    project: Annotated[
+        str, Field(min_length=1, description="Project name; memory covers one project.")
+    ],
+    component: Annotated[
+        str | None,
+        Field(description="Only Signatures with this component as Origin or alerting component."),
+    ] = None,
+    since: Annotated[
+        datetime | None,
+        Field(description="Only Signatures last seen at or after this RFC3339 time."),
+    ] = None,
+    cause_verdict: Annotated[
+        CauseVerdict | None,
+        Field(description="Only Signatures whose root cause engineers judged so."),
+    ] = None,
+) -> dict[str, Any]:
+    """List a project's incident memory: the Signatures (symptom, root cause, Remediation)
+    recorded from engineers' Outcomes on RCA reports, newest first, Stale ones flagged.
+
+    Each lists the alerts and RCA reports it came from in `refs`.
+    """
+    signatures = await _memory_reader().list_signatures(
+        MemoryScope(namespace=namespace, project=project),
+        KIND,
+        component=component,
+        since=since,
+        cause_verdict=cause_verdict,
+    )
+    return signatures_view(signatures)
+
+
+@mcp_server.tool()
+async def get_incident_signature(
+    signature_id: Annotated[
+        str, Field(min_length=1, description="Signature id from a list or search result.")
+    ],
+) -> dict[str, Any]:
+    """Fetch one incident memory Signature with the alerts and RCA reports it came from."""
+    try:
+        signature = await _memory_reader().get_signature(signature_id)
+    except MemoryAccessDenied as e:
+        raise _MCPAuthzError(f"FORBIDDEN: {e}") from e
+    if signature is None:
+        raise _MCPNotFoundError(f"Signature not found: {signature_id}")
+    return signature_view(signature)
+
+
+@mcp_server.tool()
+async def search_incident_signatures(
+    namespace: Annotated[str, Field(min_length=1, description="OpenChoreo namespace.")],
+    project: Annotated[
+        str, Field(min_length=1, description="Project name; memory covers one project.")
+    ],
+    query: Annotated[
+        str, Field(description="The symptoms seen, in free text, e.g. a key error line.")
+    ],
+    component: Annotated[
+        str | None, Field(description="Component showing the symptoms, or a suspected Origin.")
+    ] = None,
+    alert: Annotated[str | None, Field(description="Name of the alert rule that fired.")] = None,
+) -> dict[str, Any]:
+    """Search a project's incident memory for past failures with similar symptoms
+    ("has this happened before?"), ranked as the SRE agent's own memory search.
+
+    Each Hint gives the root cause, Origin, Remediations with their results, and RCA
+    report ids. Hints are hypotheses to check, never evidence.
+    """
+    hits = await _memory_reader().search(
+        MemoryScope(namespace=namespace, project=project),
+        KIND,
+        SymptomQuery(symptoms=query, component=component, alert=alert),
+    )
+    return hints_view(hits)
 
 
 # ---------------------------------------------------------------------------

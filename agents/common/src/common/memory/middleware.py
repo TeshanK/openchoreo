@@ -14,15 +14,16 @@ from pydantic import Field
 from common.memory.embeddings import Embedder
 from common.memory.models import MemoryScope
 from common.memory.proposals import ProposalRefused, propose_stale
-from common.memory.retrieval import CauseQuery, SymptomQuery, search_by_cause, search_by_symptoms
+from common.memory.retrieval import (
+    CauseQuery,
+    SymptomQuery,
+    hints_view,
+    search_by_cause,
+    search_by_symptoms,
+)
 from common.memory.store import MemoryStore
 
 logger = logging.getLogger(__name__)
-
-_HINTS_NOTE = (
-    "Hints are past Signatures from this project: hypotheses to check, never evidence. "
-    "The same symptoms can have a different Origin."
-)
 
 
 class MemoryMiddleware(AgentMiddleware):
@@ -69,9 +70,7 @@ def _search_by_symptoms_tool(
             embedder=embedder,
         )
         logger.info("search_by_symptoms returned %d hints", len(hits))
-        return json.dumps(
-            {"note": _HINTS_NOTE, "hints": [hit.model_dump(mode="json") for hit in hits]}
-        )
+        return json.dumps(hints_view(hits))
 
     return StructuredTool.from_function(
         coroutine=search,
@@ -103,9 +102,7 @@ def _search_by_cause_tool(
             embedder=embedder,
         )
         logger.info("search_by_cause returned %d hints", len(hits))
-        return json.dumps(
-            {"note": _HINTS_NOTE, "hints": [hit.model_dump(mode="json") for hit in hits]}
-        )
+        return json.dumps(hints_view(hits))
 
     return StructuredTool.from_function(
         coroutine=search,

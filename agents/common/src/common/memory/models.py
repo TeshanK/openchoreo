@@ -20,8 +20,8 @@ ProposalStatus = Literal["pending", "approved", "declined"]
 class MemoryScope(BaseModel):
     """Project scope: every read, search and change covers exactly one project."""
 
-    namespace: str
-    project: str
+    namespace: str = Field(min_length=1)
+    project: str = Field(min_length=1)
 
 
 class Remediation(BaseModel):

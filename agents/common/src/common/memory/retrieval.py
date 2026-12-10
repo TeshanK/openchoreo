@@ -5,7 +5,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -22,6 +22,11 @@ SEMANTIC_FLOOR = 0.35
 # worded reports of one cause scored 0.78-0.85 with text-embedding-3-small, unrelated ones
 # at most 0.59 (6 Signatures, 2026-12-09); to be tuned.
 SAME_CAUSE_SIMILARITY = 0.75
+
+HINTS_NOTE = (
+    "Hints are past Signatures from this project: hypotheses to check, never evidence. "
+    "The same symptoms can have a different Origin."
+)
 
 _RESULT_LABELS = {"unknown": "result unknown", "worked": "worked", "didnt_work": "didn't work"}
 
@@ -74,6 +79,11 @@ class SearchHit(BaseModel):
     origins: list[str]
     remediations: list[HitRemediation]
     report_ids: list[str]
+
+
+def hints_view(hits: list[SearchHit]) -> dict[str, Any]:
+    """Search hits as an agent or reader sees them, with the note that they are Hints."""
+    return {"note": HINTS_NOTE, "hints": [hit.model_dump(mode="json") for hit in hits]}
 
 
 async def search_by_symptoms(

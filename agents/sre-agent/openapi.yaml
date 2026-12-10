@@ -16,6 +16,10 @@ tags:
     description: RCA analysis and conversational agent endpoints
   - name: RCA Reports
     description: Endpoints for retrieving RCA reports
+  - name: Incident Memory
+    description: |
+      Reading incident memory: Signatures recorded from engineers' Outcomes on RCA reports.
+      Each read covers one project and needs `rcareport:view` on it.
 
 paths:
   /api/v1alpha1/rca-agent/analyze:
@@ -303,6 +307,157 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
           description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/memory/signatures:
+    get:
+      tags:
+        - Incident Memory
+      summary: List a project's Signatures
+      description: |
+        Signatures in one project, Stale ones included, last seen newest first.
+        Needs `rcareport:view` on the project, checked before the query.
+      operationId: listSignatures
+      parameters:
+        - name: namespace
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: project
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: component
+          in: query
+          required: false
+          description: Only Signatures with this component as an Origin or as the alerting component.
+          schema:
+            type: string
+        - name: since
+          in: query
+          required: false
+          description: Only Signatures last seen at or after this time (RFC3339; without a zone, UTC).
+          schema:
+            type: string
+            format: date-time
+        - name: cause_verdict
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [unreviewed, correct, incorrect]
+      responses:
+        '200':
+          description: The project's Signatures
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignatureList'
+        '401':
+          description: Unauthorized - invalid or missing authentication
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Forbidden - no rcareport:view on the project
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Incident memory is not enabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Missing or empty namespace or project
+
+  /api/v1/memory/signatures/by-report/{report_id}:
+    get:
+      tags:
+        - Incident Memory
+      summary: Signatures recorded from an RCA report
+      description: |
+        The Signatures listing the report in their refs. Needs `rcareport:view` on their project;
+        a Signature without a project is denied.
+      operationId: getSignaturesForReport
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The report's Signatures (empty if none)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignatureList'
+        '401':
+          description: Unauthorized - invalid or missing authentication
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Forbidden - no rcareport:view on the Signatures' project, or a Signature without a project
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Incident memory is not enabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/memory/signatures/{signature_id}:
+    get:
+      tags:
+        - Incident Memory
+      summary: Get a Signature
+      description: |
+        One Signature with the alerts and reports it came from (`refs`). Needs `rcareport:view`
+        on its project; a Signature without a project is denied.
+      operationId: getSignature
+      parameters:
+        - name: signature_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The Signature
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Signature'
+        '401':
+          description: Unauthorized - invalid or missing authentication
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Forbidden - no rcareport:view on its project, or it has no project
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Signature not found, or incident memory is not enabled
           content:
             application/json:
               schema:
@@ -945,6 +1100,123 @@ components:
           default: []
           items:
             type: integer
+
+    # --- Incident memory ---
+
+    SignatureList:
+      type: object
+      required: [signatures]
+      properties:
+        signatures:
+          type: array
+          items:
+            $ref: '#/components/schemas/Signature'
+
+    Signature:
+      type: object
+      description: One distinct symptom + root cause + Remediation (or none), with engineers' judgements.
+      required: [id, agent, kind, namespace, project, origins, keys, symptom_text, cause_text,
+                 cause_verdict, remediation_result, stale, refs, body, notes, created_at, last_seen_at]
+      properties:
+        id:
+          type: string
+        agent:
+          type: string
+          description: Recording agent, e.g. sre-agent
+        kind:
+          type: string
+          description: What the Signature is about, e.g. incident
+        namespace:
+          type: string
+        project:
+          type: string
+        origins:
+          type: array
+          items:
+            type: string
+          description: Components or Resources where the root cause lives
+        keys:
+          type: object
+          additionalProperties:
+            type: string
+          description: Structured symptom keys (alert_rule for alert-started reports, alerting_component)
+        symptom_text:
+          type: string
+        cause_text:
+          type: string
+        remediation:
+          oneOf:
+            - $ref: '#/components/schemas/SignatureRemediation'
+            - type: 'null'
+        cause_verdict:
+          type: string
+          enum: [unreviewed, correct, incorrect]
+        remediation_result:
+          type: string
+          enum: [unknown, worked, didnt_work]
+        stale:
+          type: boolean
+        refs:
+          type: array
+          items:
+            $ref: '#/components/schemas/SignatureRef'
+        body:
+          type: object
+          additionalProperties: true
+        notes:
+          type: array
+          items:
+            type: object
+            required: [author, at, text]
+            properties:
+              author:
+                type: string
+              at:
+                type: string
+                format: date-time
+              text:
+                type: string
+        created_at:
+          type: string
+          format: date-time
+        last_seen_at:
+          type: string
+          format: date-time
+
+    SignatureRemediation:
+      type: object
+      required: [action, target, decision]
+      properties:
+        action:
+          type: string
+        target:
+          type: object
+          additionalProperties:
+            type: string
+        decision:
+          type: string
+          enum: [applied, dismissed]
+
+    SignatureRef:
+      type: object
+      description: An alert and RCA report a Signature came from, and the Outcome given on it.
+      required: [source, alert_id, report_id, outcome, by, at]
+      properties:
+        source:
+          type: string
+          enum: [alert, manual]
+        alert_id:
+          type: ['string', 'null']
+        report_id:
+          type: string
+        outcome:
+          type: string
+          enum: [remediation_applied, remediation_dismissed, cause_confirmed, cause_marked_wrong]
+        by:
+          type: string
+        at:
+          type: string
+          format: date-time
 
   securitySchemes:
     bearerAuth:

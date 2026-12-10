@@ -7,7 +7,7 @@ import re
 from datetime import datetime
 from typing import Any
 
-from common.memory import Ref, Remediation, SignatureDraft
+from common.memory import KindPermissions, Ref, Remediation, SignatureDraft
 from common.memory.retrieval import ALERT_RULE_KEY, ALERTING_COMPONENT_KEY
 from src.models import RCAReport
 from src.models.rca_report import (
@@ -21,6 +21,8 @@ from src.models.remediation_result import ActionStatus, RemediationAction, Resou
 
 AGENT = "sre-agent"
 KIND = "incident"
+# Incident memory is guarded like the RCA reports it comes from; no roles of its own.
+PERMISSIONS = {KIND: KindPermissions(resource_type="rcareport", view="rcareport:view")}
 
 # Manual RCAs (portal assistant) get a locally made alert id; see mcp_server.analyze_runtime_state.
 _MANUAL_ALERT_ID_PREFIX = "manual-"

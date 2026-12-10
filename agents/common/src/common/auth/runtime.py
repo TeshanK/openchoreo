@@ -141,6 +141,20 @@ class AuthRuntime:
             raise HTTPException(
                 status_code=403, detail={"error": "FORBIDDEN", "message": "Access denied"}
             ) from e
+        return await self.authorize_hierarchy(
+            request, subject, action=action, resource_type=resource_type, hierarchy=hierarchy
+        )
+
+    async def authorize_hierarchy(
+        self,
+        request: Request,
+        subject: SubjectContext,
+        *,
+        action: str,
+        resource_type: str,
+        hierarchy: ResourceHierarchy,
+    ) -> SubjectContext:
+        """The PDP check for one action on one hierarchy, with the caller's own token."""
         token = getattr(request.state, "bearer_token", None) or deps.extract_bearer_token(request)
         return await deps.enforce_authz(
             client=self.get_authz_client(),

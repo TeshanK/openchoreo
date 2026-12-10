@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI
 
 from src.agent.agent import CHAT_AGENT, RCA_AGENT, REMED_AGENT
-from src.api import agent_router, report_router
+from src.api import agent_router, memory_router, report_router
 from src.auth import auth as _auth
 from src.auth import check_oauth2_connection, get_jwt_validator, get_oauth2_auth
 from src.clients import MCPClient, get_model, get_report_backend
@@ -148,6 +148,7 @@ async def health():
 
 app.include_router(agent_router)
 app.include_router(report_router)
+app.include_router(memory_router)
 
 # Mount the MCP server (streamable HTTP) so other agents — e.g. the
 # control-plane assistant-agent — can call list_rca_reports /

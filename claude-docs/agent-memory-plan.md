@@ -185,10 +185,10 @@ A hit: Signature ids, Cause verdict, how many reports (labelled alert or manual)
 - Approving stale sets `stale`.
 - Pending Proposals change nothing in search.
 
-Reads:
-- `GET /api/v1/memory/signatures?namespace&project&component&since&cause_verdict`
-- `GET /api/v1/memory/signatures/{id}`
-- `GET /api/v1/memory/signatures/by-report/{report_id}`
+Reads (`common.memory.MemoryReader`, shared by REST and MCP; a Signature is returned without its embeddings):
+- `GET /api/v1/memory/signatures?namespace&project&component&since&cause_verdict`: Stale Signatures included and flagged, last seen newest first; `component` matches an Origin or the alerting component.
+- `GET /api/v1/memory/signatures/{id}`: with its `refs`, the alerts and reports it came from.
+- `GET /api/v1/memory/signatures/by-report/{report_id}`: through the Signatures' `refs`, not the report store.
 - `GET /api/v1/memory/proposals?namespace&project&status`
 - `POST /api/v1/memory/proposals/{id}/decision` `{decision: approve|decline}`
 
@@ -203,6 +203,7 @@ MCP (`src/mcp_server.py`): `list_incident_signatures`, `get_incident_signature`,
 | Operation | Check |
 |---|---|
 | Get a Signature | `rcareport:view` on its project; deny if it has no project (fail closed) |
+| Signatures for a report | as a get, on the Signatures' own project (one check per project) |
 | List or search in a project | one `rcareport:view` check on that project before the query |
 | Outcomes, Remediation results, notes, Proposal decisions | `rcareport:update` on the project |
 

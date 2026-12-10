@@ -9,6 +9,7 @@ Needs the optional `memory` extra (`common[memory]`).
 from common.memory.embeddings import Embedder
 from common.memory.middleware import MemoryMiddleware
 from common.memory.models import (
+    CauseVerdict,
     MemoryScope,
     Note,
     Proposal,
@@ -18,6 +19,14 @@ from common.memory.models import (
     SignatureDraft,
 )
 from common.memory.proposals import ProposalRefused, propose_stale
+from common.memory.reads import (
+    Authorize,
+    KindPermissions,
+    MemoryAccessDenied,
+    MemoryReader,
+    signature_view,
+    signatures_view,
+)
 from common.memory.recording import record_outcome
 from common.memory.retrieval import (
     CauseQuery,
@@ -26,6 +35,7 @@ from common.memory.retrieval import (
     SearchHit,
     SymptomQuery,
     SymptomWeights,
+    hints_view,
     rank_by_cause,
     rank_by_symptoms,
     search_by_cause,
@@ -34,11 +44,16 @@ from common.memory.retrieval import (
 from common.memory.store import MemoryStore
 
 __all__ = [
+    "Authorize",
     "CauseQuery",
+    "CauseVerdict",
     "CauseWeights",
     "Embedder",
     "HitRemediation",
+    "KindPermissions",
+    "MemoryAccessDenied",
     "MemoryMiddleware",
+    "MemoryReader",
     "MemoryScope",
     "MemoryStore",
     "Note",
@@ -51,10 +66,13 @@ __all__ = [
     "SignatureDraft",
     "SymptomQuery",
     "SymptomWeights",
+    "hints_view",
     "propose_stale",
     "rank_by_cause",
     "rank_by_symptoms",
     "record_outcome",
     "search_by_cause",
     "search_by_symptoms",
+    "signature_view",
+    "signatures_view",
 ]

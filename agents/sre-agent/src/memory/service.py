@@ -4,17 +4,25 @@
 """The SRE agent's memory store, and recording engineer Outcomes on RCA reports."""
 
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from common.memory import Embedder, MemoryMiddleware, MemoryScope, MemoryStore, record_outcome
+from common.auth.authz_models import ResourceHierarchy
+from common.memory import (
+    Embedder,
+    MemoryMiddleware,
+    MemoryReader,
+    MemoryScope,
+    MemoryStore,
+    record_outcome,
+)
 from src.config import settings
 from src.helpers import AlertScope
-from src.memory.incident import KIND, remediation_outcome
+from src.memory.incident import KIND, PERMISSIONS, remediation_outcome
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +76,35 @@ def memory_investigation_middleware() -> list[Callable[[AlertScope, str], AgentM
         )
 
     return [build]
+
+
+class MemoryNotEnabled(Exception):
+    """A memory read while memory_enabled is off."""
+
+
+# The caller's PDP check of one action on one resource hierarchy; raises when denied.
+HierarchyCheck = Callable[[str, str, ResourceHierarchy], Awaitable[Any]]
+
+
+def memory_reader(check: HierarchyCheck) -> MemoryReader:
+    """Reads for one caller, each checked on its project with check; refused while memory is off."""
+    if not settings.memory_enabled:
+        raise MemoryNotEnabled("Incident memory is not enabled")
+
+    async def authorize(action: str, resource_type: str, scope: MemoryScope) -> None:
+        await check(
+            action,
+            resource_type,
+            ResourceHierarchy(namespace=scope.namespace, project=scope.project),
+        )
+
+    return MemoryReader(
+        get_memory_store(),
+        PERMISSIONS,
+        authorize,
+        top_k=settings.memory_top_k,
+        embedder=get_embedder(),
+    )
 
 
 def recording_enabled() -> bool:
