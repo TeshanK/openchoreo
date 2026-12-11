@@ -136,6 +136,7 @@ This project keeps a memory of past failures engineers have dealt with. A search
 {% if 'propose_stale' in mw_tool_names -%}
 - If a Hint's Origin or configuration no longer exists, call `propose_stale` with its Signature id and how you checked.
 {% endif -%}
+- Name in each root cause's `origins` the components or Resources where it lives: memory records them as its Origins. Never a victim that only shows its effects, such as the alerting component when the cause is in a dependency.
 - Record a verdict for every Hint in `memory_hints`, one entry per Hint with its `signature_ids`: `confirmed` when your evidence shows the past cause holds here, `ruled_out` when it does not, or engineers marked it `incorrect` and you found no new evidence for it, `stale` when its Origin or configuration no longer exists, `not_checked` when you did not check it.
 
 {% endif -%}
@@ -150,6 +151,7 @@ You MUST NOT produce your report until all of the following are true:
 - Your root causes identify the origin of the failure — whether that is the alerting component itself or an upstream dependency
 {% if memory_on -%}
 - Every Hint memory search returned has a verdict in `memory_hints`
+- Every root cause names its `origins`
 {% endif -%}
 If any condition is not met, continue investigating.
 

@@ -3,11 +3,12 @@
 
 """Searching memory during an Investigation: scope filter, score, minimum, top-k."""
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel
+from pydantic import AfterValidator, BaseModel
 
 from common.memory.embeddings import Embedder, cosine, embed_or_none
 from common.memory.models import CauseVerdict, MemoryScope, Signature
@@ -31,6 +32,10 @@ HINTS_NOTE = (
     "saying why it would work now."
 )
 
+# The portal's entity-link tags, which the model also writes into structured fields and tool
+# arguments. Origins and the alerting component are stored without them.
+_ENTITY_TAG = re.compile(r"^<(?:comp|proj|env|ns|resource):([^<>]+)>$")
+
 _RESULT_LABELS = {"unknown": "result unknown", "worked": "worked", "didnt_work": "didn't work"}
 
 
@@ -52,15 +57,24 @@ class CauseWeights:
     origin: float = 0.10
 
 
+def entity_name(value: str) -> str:
+    """`orders-api` from `<comp:orders-api>`; an untagged name as it is."""
+    match = _ENTITY_TAG.match(value.strip())
+    return match.group(1) if match else value
+
+
+EntityName = Annotated[str, AfterValidator(entity_name)]
+
+
 class SymptomQuery(BaseModel):
     symptoms: str = ""
-    component: str | None = None
+    component: EntityName | None = None
     alert: str | None = None  # alert rule name
 
 
 class CauseQuery(BaseModel):
     cause: str = ""
-    origin: str | None = None  # component or Resource suspected to hold the cause
+    origin: EntityName | None = None  # component or Resource suspected to hold the cause
 
 
 class HitRemediation(BaseModel):

@@ -92,9 +92,9 @@ def test_an_applied_action_on_a_root_cause_identified_report_becomes_a_draft():
     assert draft.agent == "sre-agent"
     assert draft.kind == "incident"
     assert (draft.namespace, draft.project) == ("ns", "shop")
-    assert draft.origins == ["orders-db", "orders-api"]
+    assert draft.origins == ["orders-db"]
     assert draft.keys == {"alert_rule": "High error rate", "alerting_component": "orders-api"}
-    assert draft.cause_text == "orders-db hit its connection limit (Origin: orders-db, orders-api)"
+    assert draft.cause_text == "orders-db hit its connection limit (Origin: orders-db)"
     assert draft.remediation == Remediation(
         action="Raise the memory limit to 512Mi",
         target={
@@ -242,9 +242,64 @@ def test_entity_link_tags_are_stripped_from_origins_and_the_alerting_component()
 
     draft, _ = remediation_outcome(_stored(report), 0, by="alice", at=AT)
 
-    assert draft.origins == ["orders-db", "orders-api"]
+    assert draft.origins == ["orders-db"]
     assert draft.keys["alerting_component"] == "orders-api"
-    assert draft.cause_text == "orders-db hit its connection limit (Origin: orders-db, orders-api)"
+    assert draft.cause_text == "orders-db hit its connection limit (Origin: orders-db)"
+
+
+# ------------------------------------------------------------------ Origins
+
+
+def test_the_origins_a_root_cause_names_are_the_drafts_origins():
+    # The redis memory failure: frontend alerted, cart and redis had findings, redis is the cause.
+    report = _report(
+        result=make_root_cause_identified(
+            root_causes=[
+                make_root_cause(
+                    summary="redis ran out of memory",
+                    supporting_findings=[
+                        make_finding(component="frontend"),
+                        make_finding(component="cart"),
+                        make_finding(component="<resource:redis>"),
+                    ],
+                )
+            ]
+        ),
+    )
+    report["result"]["root_causes"][0]["origins"] = ["<resource:redis>"]
+
+    draft, _ = remediation_outcome(_stored(report), 0, by="alice", at=AT)
+
+    assert draft.origins == ["redis"]
+    assert draft.cause_text == "redis ran out of memory (Origin: redis)"
+
+
+def test_without_named_origins_the_alerting_component_is_not_an_origin_of_a_dependencys_cause():
+    # Stored reports from before root causes named their origins.
+    draft, _ = remediation_outcome(_stored(_report()), 0, by="alice", at=AT)
+
+    assert draft.origins == ["orders-db"]
+    assert draft.cause_text == "orders-db hit its connection limit (Origin: orders-db)"
+
+
+def test_without_named_origins_the_alerting_component_alone_is_the_origin():
+    report = _report(
+        result=make_root_cause_identified(
+            root_causes=[
+                make_root_cause(
+                    summary="orders-api leaks memory",
+                    supporting_findings=[
+                        make_finding(component="<comp:orders-api>"),
+                        make_finding(component="orders-api"),
+                    ],
+                )
+            ]
+        ),
+    )
+
+    draft, _ = remediation_outcome(_stored(report), 0, by="alice", at=AT)
+
+    assert draft.origins == ["orders-api"]
 
 
 # ------------------------------------------------------------------ cause Outcomes
@@ -310,7 +365,7 @@ def test_a_stored_report_with_more_recommended_actions_than_the_schema_allows_is
     applied = remediation_outcome(stored, 4, by="alice", at=AT)
     confirmed = cause_outcome(stored, "correct", by="bob", at=AT)
 
-    assert applied is not None and applied[0].origins == ["orders-db", "orders-api"]
+    assert applied is not None and applied[0].origins == ["orders-db"]
     assert confirmed is not None and confirmed[0].cause_text.startswith(
         "orders-db hit its connection limit"
     )

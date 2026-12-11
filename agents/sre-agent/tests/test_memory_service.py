@@ -105,17 +105,17 @@ def _stored_report(
     description: str,
     *,
     origin: str = "my-service",
+    victims: tuple[str, ...] = (),
     cause: str = "Memory limit too low",
     alert_id: str | None = None,
 ) -> dict:
+    findings = [make_finding(component=c) for c in (*victims, origin)]
     report = make_rca_report(
         alert_context=make_alert_context(
             component=component, alert_name=alert_name, alert_description=description
         ),
         result=make_root_cause_identified(
-            root_causes=[
-                make_root_cause(summary=cause, supporting_findings=[make_finding(component=origin)])
-            ]
+            root_causes=[make_root_cause(summary=cause, supporting_findings=findings)]
         ),
     ).model_dump(mode="json")
     action = make_remediation_action(
@@ -200,6 +200,25 @@ async def test_the_same_origin_cause_and_remediation_twice_is_one_signature_and_
     )
 
     assert await _report_ids_by_signature(memory_on) == [["r-1", "r-2"], ["r-decoy"]]
+
+
+async def test_two_failures_sharing_only_the_alerting_component_are_two_signatures(memory_on):
+    # orders-api alerted both times and had findings both times, but is only their victim.
+    embedder = FakeEmbedder({"Connections refused": SAME_FAILURE})
+    with patch("src.memory.service.get_embedder", return_value=embedder):
+        for report_id, origin in (("r-1", "orders-db"), ("r-2", "payments-db")):
+            stored = _stored_report(
+                report_id,
+                "orders-api",
+                "High error rate",
+                "500s",
+                origin=origin,
+                victims=("orders-api",),
+                cause="Connections refused",
+            )
+            await record_action_outcomes(stored, [0], by="alice")
+
+    assert await _report_ids_by_signature(memory_on) == [["r-1"], ["r-2"]]
 
 
 async def test_a_different_cause_at_the_same_origin_is_a_new_signature(memory_on):

@@ -74,6 +74,15 @@ async def test_a_signature_whose_origin_is_the_query_component_is_returned(store
     assert await _ids(store, SymptomQuery(symptoms="timeouts", component="orders-db")) == ["db"]
 
 
+async def test_a_tagged_query_component_matches_the_untagged_origin_and_alerting_component(store):
+    # The RCA model writes the portal's entity-link tags into tool arguments too.
+    await store.add(_signature("db", origins=["orders-db"]))
+    await store.add(_signature("api", keys={"alert_rule": "x", "alerting_component": "orders-api"}))
+
+    assert await _ids(store, SymptomQuery(component="<resource:orders-db>")) == ["db"]
+    assert await _ids(store, SymptomQuery(component="<comp:orders-api>")) == ["api"]
+
+
 async def test_nothing_is_returned_unless_a_boost_key_matches(store):
     await store.add(
         _signature("correct-and-worked", cause_verdict="correct", remediation_result="worked")
@@ -388,6 +397,14 @@ async def test_a_cause_from_the_query_origin_is_returned_without_embeddings(stor
     await store.add(_signature("elsewhere", origins=["payments-db"]))
 
     assert await _cause_ids(store, CauseQuery(cause=CAUSE, origin="orders-db")) == [["db"]]
+
+
+async def test_a_tagged_query_origin_matches_the_untagged_origin(store):
+    await store.add(_signature("redis", origins=["redis"]))
+
+    assert await _cause_ids(store, CauseQuery(cause=CAUSE, origin="<resource:redis>")) == [
+        ["redis"]
+    ]
 
 
 @pytest.fixture

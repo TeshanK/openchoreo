@@ -349,9 +349,40 @@ class MemoryHint(BaseModel):
     )
 
 
+class RootCauseWithMemory(RootCause):
+    # Pydantic doesn't inherit a docstring, and it is the schema description the model sees.
+    """An identified root cause with its supporting findings"""
+
+    # Memory records these as the Signature's Origins. Reports stored before this field have none.
+    origins: list[str] = Field(
+        default_factory=list,
+        description="The components or Resources where this root cause lives, in tagged format. Only its origin: never a victim that only shows its effects, such as the alerting component when the cause is in a dependency",
+    )
+
+
+class RootCauseIdentifiedWithMemory(RootCauseIdentified):
+    """RCA was performed and root causes were identified"""
+
+    root_causes: list[RootCauseWithMemory] = Field(
+        ...,
+        min_length=1,
+        description="Identified root causes in order of significance",
+    )
+
+
+RCAResultWithMemory = Annotated[
+    RootCauseIdentifiedWithMemory | NoRootCauseIdentified, Discriminator("type")
+]
+
+
 class RCAReportWithMemory(RCAReport):
     # Pydantic doesn't inherit a docstring, and it is the schema description the model sees.
     """Complete Root Cause Analysis Report OpenChoreo incidents"""
+
+    result: RCAResultWithMemory = Field(
+        ...,
+        description="The RCA result - either root causes identified, or explanation of why not",
+    )
 
     memory_hints: list[MemoryHint] = Field(
         default_factory=list,

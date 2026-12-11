@@ -317,3 +317,29 @@ def test_the_report_schema_asks_for_memory_hints_with_memory_on():
     model = rca_report_model(memory_enabled=True)
     assert model is RCAReportWithMemory
     assert "memory_hints" in model.model_json_schema()["properties"]
+
+
+def test_the_memory_report_asks_each_root_cause_for_its_origins():
+    with_memory = rca_report_model(memory_enabled=True).model_json_schema()["$defs"]
+    without = RCAReport.model_json_schema()["$defs"]
+
+    assert "origins" in with_memory["RootCauseWithMemory"]["properties"]
+    assert "RootCause" not in with_memory
+    assert "origins" not in without["RootCause"]["properties"]
+
+
+def test_a_stored_report_without_root_cause_origins_still_loads_with_memory():
+    older = make_rca_report().model_dump(mode="json")
+
+    report = RCAReportWithMemory.model_validate(older)
+
+    assert report.result.root_causes[0].origins == []
+
+
+def test_root_cause_origins_load_from_a_memory_report():
+    stored = make_rca_report().model_dump(mode="json")
+    stored["result"]["root_causes"][0]["origins"] = ["<comp:redis>"]
+
+    assert RCAReportWithMemory.model_validate(stored).result.root_causes[0].origins == [
+        "<comp:redis>"
+    ]

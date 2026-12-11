@@ -3,19 +3,20 @@
 
 """Converter: a stored RCA report and an engineer Outcome on it -> a Signature draft."""
 
-import re
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any, Literal
 
 from common.memory import KindPermissions, Ref, Remediation, SignatureDraft
 from common.memory.models import OutcomeKind
-from common.memory.retrieval import ALERT_RULE_KEY, ALERTING_COMPONENT_KEY
+from common.memory.retrieval import ALERT_RULE_KEY, ALERTING_COMPONENT_KEY, entity_name
 from src.models.rca_report import (
     LogEvidence,
     LogLevel,
     LogLine,
     ReportAlertContext,
     RootCause,
+    RootCauseWithMemory,
 )
 from src.models.remediation_result import ActionStatus, RemediationAction, ResourceChange
 
@@ -33,8 +34,6 @@ _MANUAL_ALERT_ID_PREFIX = "manual-"
 _KEY_LOG_LEVELS = (LogLevel.ERROR, LogLevel.WARN)
 _MAX_KEY_LOG_LINES = 5
 _MAX_EVIDENCE = 5
-# The portal's entity-link tags, which the model also writes into structured fields.
-_ENTITY_TAG = re.compile(r"^<(?:comp|proj|env|ns|resource):([^<>]+)>$")
 
 
 def remediation_outcome(
@@ -89,7 +88,7 @@ def cause_outcome(
     outcome = "cause_confirmed" if verdict == "correct" else "cause_marked_wrong"
     correction = None
     if root_cause and origin:
-        origin = _entity_name(origin)
+        origin = entity_name(origin)
         correction = draft.model_copy(
             update={
                 "origins": [origin],
@@ -115,7 +114,9 @@ def confirmed_hints(stored: dict[str, Any]) -> list[str]:
     ]
 
 
-def _identified(stored: dict[str, Any]) -> tuple[ReportAlertContext, RootCause] | None:
+def _identified(
+    stored: dict[str, Any],
+) -> tuple[ReportAlertContext, RootCauseWithMemory] | None:
     """The report's alert and top root cause; None without an identified root cause.
 
     Only these are read and validated, so a stored report the schema rejects
@@ -128,18 +129,18 @@ def _identified(stored: dict[str, Any]) -> tuple[ReportAlertContext, RootCause] 
         return None
     return (
         ReportAlertContext.model_validate(report["alert_context"]),
-        RootCause.model_validate(result["root_causes"][0]),
+        RootCauseWithMemory.model_validate(result["root_causes"][0]),
     )
 
 
 def _report_draft(
-    stored: dict[str, Any], alert: ReportAlertContext, top_cause: RootCause
+    stored: dict[str, Any], alert: ReportAlertContext, top_cause: RootCauseWithMemory
 ) -> SignatureDraft:
     """The report's symptom and top root cause, without a Remediation."""
     manual = _is_manual(stored)
-    origins = list(dict.fromkeys(_entity_name(f.component) for f in top_cause.supporting_findings))
+    origins = _origins(alert, top_cause)
 
-    keys = {ALERTING_COMPONENT_KEY: _entity_name(alert.component)}
+    keys = {ALERTING_COMPONENT_KEY: entity_name(alert.component)}
     if not manual:
         keys[ALERT_RULE_KEY] = alert.alert_name
 
@@ -157,6 +158,24 @@ def _report_draft(
             "evidence": [f.observation for f in top_cause.supporting_findings][:_MAX_EVIDENCE],
         },
     )
+
+
+def _origins(alert: ReportAlertContext, top_cause: RootCauseWithMemory) -> list[str]:
+    """Where the cause lives: the origins the root cause names.
+
+    A report from before root causes named them gives its findings'
+    components without the alerting component, a victim of a cause in a
+    dependency, unless the alerting component is the only one.
+    """
+    if named := _entity_names(top_cause.origins):
+        return named
+    found = _entity_names(f.component for f in top_cause.supporting_findings)
+    return [name for name in found if name != entity_name(alert.component)] or found
+
+
+def _entity_names(values: Iterable[str]) -> list[str]:
+    """Entity names, untagged, first seen first."""
+    return list(dict.fromkeys(entity_name(value) for value in values))
 
 
 def _ref(stored: dict[str, Any], outcome: OutcomeKind, *, by: str, at: datetime) -> Ref:
@@ -178,12 +197,6 @@ def _is_manual(stored: dict[str, Any]) -> bool:
 
 def _cause_text(summary: str, origins: list[str]) -> str:
     return f"{summary} (Origin: {', '.join(origins)})"
-
-
-def _entity_name(value: str) -> str:
-    """`orders-api` from `<comp:orders-api>`; an untagged name as it is."""
-    match = _ENTITY_TAG.match(value.strip())
-    return match.group(1) if match else value
 
 
 def _symptom_text(alert: ReportAlertContext, top_cause: RootCause, *, manual: bool) -> str:

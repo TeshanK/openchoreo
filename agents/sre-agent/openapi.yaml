@@ -1061,6 +1061,14 @@ components:
           minItems: 1
           items:
             $ref: '#/components/schemas/Finding'
+        origins:
+          type: array
+          description: >-
+            Present only when incident memory is enabled: the components or Resources where this
+            root cause lives, in tagged format, never its victims. Memory records them as
+            the Signature's Origins. Reports made with memory off, or before this field existed, leave it out.
+          items:
+            type: string
 
     Finding:
       type: object
