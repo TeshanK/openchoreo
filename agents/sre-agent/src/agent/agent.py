@@ -40,7 +40,7 @@ from src.config import settings
 from src.extensions import apply_extensions
 from src.helpers import AlertScope
 from src.logging_config import request_id_context
-from src.memory.service import memory_investigation_middleware
+from src.memory.service import cause_hints, memory_investigation_middleware
 from src.models import ChatResponse, RCAReport
 from src.models.rca_report import RootCauseIdentified, rca_report_model
 from src.models.remediation_result import RemediationResult
@@ -366,10 +366,15 @@ async def run_analysis(
             if settings.remed_agent and isinstance(rca_report.result, RootCauseIdentified):
                 try:
                     logger.info("Running remediation agent")
+                    # What memory holds for the root causes, such as Remediations that worked.
+                    hints = await cause_hints(scope, rca_report)
                     remed_agent, remed_logging = await REMED_AGENT.create(
                         auth=get_oauth2_auth(),
                         usage_callback=usage_callback,
-                        context={"scope": scope},
+                        context={
+                            "scope": scope,
+                            "cause_hints": json.dumps(hints, indent=2) if hints else "",
+                        },
                     )
 
                     remed_result = await asyncio.wait_for(

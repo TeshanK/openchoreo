@@ -3,6 +3,8 @@
 
 """Tests for the Jinja2 template manager."""
 
+import json
+
 from jinja2 import DictLoader, Environment
 
 import src.templates as tm
@@ -268,3 +270,72 @@ def test_rca_prompt_requires_a_verdict_for_every_hint_before_the_report():
     after_heading = on.split("## BEFORE PRODUCING YOUR FINAL REPORT")[1]
     checklist = after_heading.split("## OUTPUT FORMATTING")[0]
     assert "`memory_hints`" in checklist
+
+
+def test_rca_prompt_searches_by_cause_before_the_recommendations():
+    on = _render_rca(_MEMORY_TOOLS)
+    memory = on.split("## INCIDENT MEMORY")[1].split("## BEFORE PRODUCING YOUR FINAL REPORT")[0]
+    [rule] = [line for line in memory.splitlines() if "`search_by_cause`" in line]
+    assert "before you write `recommended_actions`" in rule
+    checklist = on.split("## BEFORE PRODUCING YOUR FINAL REPORT")[1].split("## OUTPUT FORMATTING")[
+        0
+    ]
+    assert "`search_by_cause`" in checklist
+
+
+def test_rca_prompt_leaves_out_the_cause_search_checklist_item_without_search_by_cause():
+    rendered = _render_rca(["search_by_symptoms"])
+    assert "search_by_cause" not in rendered
+
+
+_CAUSE_HINTS = [
+    {
+        "root_cause": "<comp:productcatalog> memory limit too low",
+        "origins": ["productcatalog"],
+        "hints": [
+            {
+                "signature_ids": ["sig-1"],
+                "root_cause": "productcatalog OOM-killed (Origin: productcatalog)",
+                "remediations": [
+                    {
+                        "action": "Raise productcatalog memory to 128Mi/256Mi",
+                        "decision": "applied",
+                        "result": "worked",
+                    }
+                ],
+            }
+        ],
+        "ruled_out": [],
+    }
+]
+
+
+def _render_remed(cause_hints: str | None = None):
+    context = {"tools": [], "scope": _make_scope("dev")}
+    if cause_hints is not None:
+        context["cause_hints"] = cause_hints
+    return tm.render("prompts/remed_agent_prompt.j2", context)
+
+
+def test_remed_prompt_has_no_memory_section_without_cause_hints():
+    off = _render_remed()
+    assert off == _render_remed("")
+    assert "## PAST REMEDIATIONS" not in off
+    assert "Hint" not in off
+
+
+def test_remed_prompt_gives_the_past_remediations_for_the_cause_and_how_to_use_them():
+    on = _render_remed(json.dumps(_CAUSE_HINTS, indent=2))
+    memory = on.split("## PAST REMEDIATIONS")[1].split("\n## ")[0]
+    # the Hints themselves, as data
+    assert "Raise productcatalog memory to 128Mi/256Mi" in memory
+    assert "<comp:productcatalog>" in memory  # as written, not escaped
+    assert '"result": "worked"' in memory
+    # they are hypotheses about a similar cause, not this report
+    assert "never evidence" in memory
+    assert "same cause" in memory
+    # reuse what worked, or say why not; never repeat what didn't without a reason
+    assert "worked" in memory and "`rationale`" in memory and "why not" in memory
+    assert "didn't work" in memory
+    # they inform the actions for the report's recommendations, and add none of their own
+    assert "no action of its own" in memory

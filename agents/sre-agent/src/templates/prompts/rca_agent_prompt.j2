@@ -125,7 +125,7 @@ This project keeps a memory of past failures engineers have dealt with. A search
 - Once you have seen the symptoms, call `search_by_symptoms` with them in your own words plus a key error line.
 {% endif -%}
 {% if 'search_by_cause' in mw_tool_names -%}
-- Once you have a candidate cause, call `search_by_cause` with it to see which Remediations worked and which didn't.
+- Once you have a candidate cause, and again for your top root cause before you write `recommended_actions`, call `search_by_cause` with it and its Origin to see which Remediations worked and which didn't. Recommend a Remediation that worked for the same cause, or say in the action's `rationale` why not.
 {% endif -%}
 - Hints are hypotheses, never evidence. The same symptoms can have a different Origin, so check the past Origin's current state with the tools before you name it, and conclude only what your own evidence shows.
 - A Hint's `evidence` is what proved its cause last time: look for the same signs in this alert window first.
@@ -152,6 +152,9 @@ You MUST NOT produce your report until all of the following are true:
 {% if memory_on -%}
 - Every Hint memory search returned has a verdict in `memory_hints`
 - Every root cause names its `origins`
+{% if 'search_by_cause' in mw_tool_names -%}
+- You called `search_by_cause` with your top root cause before writing `recommended_actions`
+{% endif -%}
 {% endif -%}
 If any condition is not met, continue investigating.
 

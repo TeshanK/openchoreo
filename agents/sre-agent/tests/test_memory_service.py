@@ -8,16 +8,18 @@ from unittest.mock import patch
 
 import pytest
 
-from common.memory import MemoryScope
+from common.memory import MemoryScope, search_by_cause
 from src.config import settings
 from src.helpers import AlertScope
 from src.memory import service
 from src.memory.service import (
+    cause_hints,
     get_embedder,
     memory_investigation_middleware,
     record_action_outcomes,
     record_cause,
 )
+from src.models.rca_report import NoRootCauseIdentified, RootCauseWithMemory
 from src.models.remediation_result import ActionStatus
 from tests.factories import (
     FakeEmbedder,
@@ -304,3 +306,100 @@ async def test_a_cause_outcome_on_a_report_without_a_root_cause_is_refused(memor
 
     with pytest.raises(service.NotRecordable):
         await record_cause(stored, "correct", by="bob")
+
+
+# ------------------------------------------------------------------ cause Hints
+
+
+def _report_with_causes(*causes: tuple[str, list[str]]):
+    root_causes = [
+        RootCauseWithMemory(**make_root_cause(summary=summary).model_dump(), origins=origins)
+        for summary, origins in causes
+    ]
+    return make_rca_report(result=make_root_cause_identified(root_causes=root_causes))
+
+
+def _report_with_cause():
+    return _report_with_causes(("Memory limit too low", ["<resource:redis>"]))
+
+
+def _search_failing_for(cause: str):
+    """search_by_cause, failing for one cause as an unreachable store would."""
+
+    async def search(store, scope, kind, query, **kwargs):
+        if query.cause == cause:
+            raise RuntimeError("db down")
+        return await search_by_cause(store, scope, kind, query, **kwargs)
+
+    return search
+
+
+async def test_cause_hints_show_the_past_remediations_for_the_reports_root_cause(memory_on):
+    await _record(_stored_report("r-old", "orders-api", "High error rate", "500s", origin="redis"))
+
+    with patch("src.memory.service.get_embedder", return_value=None):
+        [for_cause] = await cause_hints(SCOPE, _report_with_cause())
+
+    assert for_cause["root_cause"] == "Memory limit too low"
+    # untagged, as the Hints' origins are, so the two compare as written
+    assert for_cause["origins"] == ["redis"]
+    [hint] = for_cause["hints"]
+    assert hint["origins"] == ["redis"]
+    assert hint["report_ids"] == ["r-old"]
+    assert [(r["action"], r["decision"]) for r in hint["remediations"]] == [
+        ("Raise max_connections", "applied")
+    ]
+
+
+async def test_cause_hints_are_empty_with_memory_off(monkeypatch, memory_store):
+    monkeypatch.setattr(settings, "memory_enabled", False)
+
+    with patch("src.memory.service.get_memory_store", return_value=memory_store):
+        assert await cause_hints(SCOPE, _report_with_cause()) == []
+
+
+async def test_cause_hints_are_empty_without_an_identified_root_cause(memory_on):
+    report = make_rca_report(
+        result=NoRootCauseIdentified(outcome="insufficient_data", explanation="No telemetry")
+    )
+
+    assert await cause_hints(SCOPE, report) == []
+
+
+async def test_cause_hints_leave_out_a_root_cause_memory_has_nothing_for(memory_on):
+    await _record(_stored_report("r-old", "orders-api", "High error rate", "500s", origin="redis"))
+    report = _report_with_causes(
+        ("Memory limit too low", ["<resource:redis>"]), ("Bad deploy", ["<comp:payments>"])
+    )
+
+    with patch("src.memory.service.get_embedder", return_value=None):
+        found = await cause_hints(SCOPE, report)
+
+    assert [c["root_cause"] for c in found] == ["Memory limit too low"]
+
+
+async def test_cause_hints_keep_what_was_found_when_the_search_fails_for_another_root_cause(
+    memory_on,
+):
+    await _record(_stored_report("r-old", "orders-api", "High error rate", "500s", origin="redis"))
+    report = _report_with_causes(
+        ("Bad deploy", ["<comp:payments>"]), ("Memory limit too low", ["<resource:redis>"])
+    )
+
+    with (
+        patch("src.memory.service.get_embedder", return_value=None),
+        patch("src.memory.service.search_by_cause", _search_failing_for("Bad deploy")),
+    ):
+        found = await cause_hints(SCOPE, report)
+
+    assert [c["root_cause"] for c in found] == ["Memory limit too low"]
+
+
+async def test_cause_hints_are_empty_when_memory_search_fails(memory_on):
+    await _record(_stored_report("r-old", "orders-api", "High error rate", "500s", origin="redis"))
+
+    with (
+        patch("src.memory.service.get_embedder", return_value=None),
+        patch("src.memory.service.search_by_cause", _search_failing_for("Memory limit too low")),
+    ):
+        assert await cause_hints(SCOPE, _report_with_cause()) == []

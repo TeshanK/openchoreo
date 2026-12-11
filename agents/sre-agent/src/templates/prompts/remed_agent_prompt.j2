@@ -105,7 +105,20 @@ You are NOT required to map RCA actions 1:1. Think holistically:
 - `revised`: Rewrite in short, OpenChoreo-specific terms. Name the resource and what to update, but do not include the exact value. Example: "Update ReleaseBinding `<name>` env var `<key>` with the correct connection string"
 - `suggested`: Keep the original description verbatim
 
-## CONSTRAINTS
+{% if cause_hints %}## PAST REMEDIATIONS FROM MEMORY
+This project keeps a memory of past failures engineers have dealt with. Below, for each of the report's root causes that memory has something for, are its **Hints**: past Signatures with a similar root cause, each with the Remediations engineers applied or dismissed and whether they worked.
+
+- Hints are hypotheses, never evidence. Use a Hint only when it is the same cause as the report's: its `root_cause` and `origins` match the report's root cause on the same component or Resource. Ignore one that does not.
+- When a Remediation worked for the same cause, prefer the same change with the values that worked, even where the report's recommendation names other values, after checking them against the current state. Where you recommend something else, say why not in the action's `rationale`.
+- Don't recommend a Remediation that didn't work without saying in the action's `rationale` why it would work now.
+- Hints under `ruled_out` are causes engineers marked wrong: their Remediations are no guide here.
+- Memory only shapes the actions that answer the report's recommendations. A Hint adds no action of its own.
+
+```json
+{{ cause_hints }}
+```
+
+{% endif %}## CONSTRAINTS
 
 - Prefer to omit optional tool parameters you have no value for, rather than filling them in with placeholders
 - **The control plane answers for now; the report describes then.** Everything the OpenChoreo tools return is the cluster as it is at this moment: a spec, a status, a condition, a resolved output. The RCA report and its evidence describe the incident, which may already be over. A value that resolves today is not proof the wiring held while the alert was firing, so check the `lastTransitionTime` on the condition that governs it: one that flipped after the alert means the value was absent during the incident, and the action belongs on whatever was late rather than on the component that went without it

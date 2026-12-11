@@ -324,6 +324,50 @@ async def test_run_analysis_enriches_with_remediation_when_enabled():
     assert actions[0]["description"] == remed.recommended_actions[0].description
 
 
+@pytest.mark.asyncio
+async def test_run_analysis_gives_the_remediation_agent_the_hints_memory_has_for_the_root_causes():
+    backend = MagicMock()
+    backend.upsert_rca_report = AsyncMock(return_value={"result": "created"})
+    report = make_rca_report()
+    hints = [{"root_cause": "Memory limit too low", "hints": [{"report_ids": ["r-old"]}]}]
+    patches = _patched_run(report, backend, remed_enabled=True)
+
+    with (
+        patches[0],
+        patches[1] as remed_create,
+        patches[2],
+        patches[3],
+        patches[4],
+        patches[5],
+        patch("src.agent.agent.cause_hints", AsyncMock(return_value=hints)) as search,
+    ):
+        await run_analysis(report_id="r1", alert_id="a1", alert={}, scope=SCOPE)
+
+    search.assert_awaited_once_with(SCOPE, report)
+    context = remed_create.await_args.kwargs["context"]
+    assert json.loads(context["cause_hints"]) == hints
+
+
+@pytest.mark.asyncio
+async def test_run_analysis_gives_the_remediation_agent_no_hints_when_memory_has_none():
+    backend = MagicMock()
+    backend.upsert_rca_report = AsyncMock(return_value={"result": "created"})
+    patches = _patched_run(make_rca_report(), backend, remed_enabled=True)
+
+    with (
+        patches[0],
+        patches[1] as remed_create,
+        patches[2],
+        patches[3],
+        patches[4],
+        patches[5],
+        patch("src.agent.agent.cause_hints", AsyncMock(return_value=[])),
+    ):
+        await run_analysis(report_id="r1", alert_id="a1", alert={}, scope=SCOPE)
+
+    assert not remed_create.await_args.kwargs["context"].get("cause_hints")
+
+
 # ------------------------------------------------------------- stream_chat
 
 

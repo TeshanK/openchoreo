@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from common.auth.authz_models import ResourceHierarchy
 from common.memory import (
+    CauseQuery,
     Embedder,
     MemoryEditor,
     MemoryMiddleware,
@@ -20,9 +21,12 @@ from common.memory import (
     MemoryScope,
     MemoryStore,
     Signature,
+    hints_view,
     record_cause_outcome,
     record_outcome,
+    search_by_cause,
 )
+from common.memory.retrieval import entity_name
 from src.config import settings
 from src.helpers import AlertScope
 from src.memory.incident import (
@@ -32,6 +36,7 @@ from src.memory.incident import (
     confirmed_hints,
     remediation_outcome,
 )
+from src.models.rca_report import RCAReport, RootCauseIdentified, RootCauseWithMemory
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +90,44 @@ def memory_investigation_middleware() -> list[Callable[[AlertScope, str], AgentM
         )
 
     return [build]
+
+
+async def cause_hints(scope: AlertScope, report: RCAReport) -> list[dict[str, Any]]:
+    """Memory's Hints for each of the report's root causes, from search_by_cause.
+
+    Gives the remediation agent the Remediations engineers applied or dismissed
+    for the same cause and whether they worked, without relying on the RCA agent
+    to have searched by cause.
+    """
+    if not settings.memory_enabled or not isinstance(report.result, RootCauseIdentified):
+        return []
+    found = []
+    for root_cause in report.result.root_causes:
+        # Untagged, as memory stores Origins, so they compare with the Hints' as written.
+        origins = (
+            [entity_name(o) for o in root_cause.origins]
+            if isinstance(root_cause, RootCauseWithMemory)
+            else []
+        )
+        try:
+            hits = await search_by_cause(
+                get_memory_store(),
+                MemoryScope(namespace=scope.namespace, project=scope.project),
+                KIND,
+                CauseQuery(cause=root_cause.summary, origin=origins[0] if origins else None),
+                top_k=settings.memory_top_k,
+                embedder=get_embedder(),
+            )
+        except Exception:
+            # A memory failure must not fail the remediation.
+            logger.exception("search_by_cause failed for root cause %r", root_cause.summary)
+            continue
+        if hits.hints or hits.ruled_out:
+            found.append({"root_cause": root_cause.summary, "origins": origins, **hints_view(hits)})
+    logger.info(
+        "Memory has Hints for %d of %d root causes", len(found), len(report.result.root_causes)
+    )
+    return found
 
 
 class MemoryNotEnabled(Exception):
