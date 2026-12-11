@@ -107,6 +107,14 @@ See the results section below; fill it in as runs finish.
 - Report `8237d3aa-1881-474a-b923-adcf00d8915a_1796965825` **failed**: `investigation_path` missing. Memory again returned 3 hints and 1 ruled out. Tools: 1 `search_by_symptoms`, 9 `get_release_binding`, 3 `list_release_bindings`, 3 `query_component_logs`, 2 `query_component_events`, 1 `get_component_release`. No `search_by_cause`.
 - So the wrong-cause recall (does the agent use the `PORT` correction?) is **unverified**: 2 of 2 runs with it in memory failed at the final structured output. The AGE-12 eval also saw more validation failures with memory on.
 
+### Run 8 (06, AGE-24 fix), 2026-12-11: Origins are only where the cause lives
+
+- Branch at the AGE-24 fix (`6ebd4f3a0`), image `sre-agent:age-24`, memory on, fresh DB `/app/data/e2e-age24.db` (empty memory). Demo set up again, 5 clean minutes, then injected 07:06:07Z through the real alert path. Report `7e55a4c1-b14a-4648-b48c-39f63be3f529_1796972832`.
+- Right cause at high confidence: the redis Resource became unready. Findings cite `<resource:redis>`, cart and frontend, but the root cause's new `origins` field holds only `['<resource:redis>']`. `action[0]` revised: redis memory 256Mi. `search_by_symptoms` returned 0 hints (empty memory).
+- Engineer steps: patched redis to 256Mi, deleted the stuck redis pod, `PUT appliedIndices [0]`. Recorded `b31dfb8f` with **origins `['redis']`** (run 2 recorded `['frontend', 'cart', 'redis']`). frontend stays only under the `alerting_component` key. Recovered within a minute.
+- Tagged origin in search, checked in the pod: `search_by_cause` scored `b31dfb8f` 0.483 with origin `redis` or `<resource:redis>`, and 0.383 with none. A tagged origin now gets the Origin boost.
+- Cleanup: sre-agent back on published `latest-dev` without MEMORY env, demo torn down, `age-24` image removed. The DB stays on the PVC.
+
 ## Results summary (2026-12-11)
 
 | Run | Scenario | Cause right? | Memory behaviour | Outcome recording |
@@ -119,10 +127,11 @@ See the results section below; fill it in as runs finish.
 | 5 | 06 | yes | redis hint **confirmed**, same fix recommended | **attached** to the redis Signature |
 | 6 | 09 | no (transient rollout) | hints ruled out on timeline | dismissed + marked wrong + correction |
 | 7, 7b | 09 | — | correction hint + wrong cause ruled_out returned | report failed validation (×2) |
+| 8 | 06 (AGE-24 fix) | yes | 0 hints (empty memory) | applied → Signature with origins `['redis']` only |
 
 Findings to act on:
 1. (AGE-23) A Remediation that worked stays with a cause marked wrong. A later Outcome with that fix then attaches there and makes it disputed, instead of joining the correction (runs 1, 3b).
-2. (AGE-24) Victims are recorded as Origins (frontend, cart).
+2. (AGE-24, fixed in `6ebd4f3a0`, run 8) Victims are recorded as Origins (frontend, cart).
 3. (AGE-25) The agent never called `search_by_cause`, so Remediation results only reach it through symptom Hints. Run 3b proposed 64Mi, not the 128/256Mi that worked.
 4. (AGE-26) `memory_hints` sometimes leaves out ruled_out entries.
 5. (AGE-27) Structured-output failures with memory on (runs 7, 7b; AGE-12 too).
