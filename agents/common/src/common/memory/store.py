@@ -197,6 +197,40 @@ class MemoryStore:
                 )
             )
 
+    async def update(
+        self, signature_id: str, change: Callable[[Signature], None]
+    ) -> Signature | None:
+        """Change a Signature's Refs, Remediation and Remediation result in one locked write.
+
+        Its Cause verdict is then derived again from the Refs. None if there is
+        no such Signature. Locked as in attach.
+        """
+        async with self.engine.begin() as conn:
+            row = await _locked(conn, signature_id)
+            if row is None:
+                return None
+            signature = _from_row(row)
+            change(signature)
+            signature.cause_verdict = cause_verdict_of(signature.refs)
+            changed = _to_row(signature)
+            await conn.execute(
+                memory_signatures.update()
+                .where(memory_signatures.c.id == signature_id)
+                .values(
+                    {
+                        column: changed[column]
+                        for column in (
+                            "refs",
+                            "cause_verdict",
+                            "remediation",
+                            "remediation_result",
+                            "last_seen_at",
+                        )
+                    }
+                )
+            )
+        return signature
+
     async def set_remediation_result(
         self, signature_id: str, result: RemediationResult
     ) -> Signature | None:

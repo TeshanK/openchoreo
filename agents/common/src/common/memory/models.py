@@ -17,6 +17,7 @@ OutcomeKind = Literal[
     "remediation_applied", "remediation_dismissed", "cause_confirmed", "cause_marked_wrong"
 ]
 CAUSE_OUTCOMES = ("cause_confirmed", "cause_marked_wrong")
+REMEDIATION_OUTCOMES = ("remediation_applied", "remediation_dismissed")
 ProposalAction = Literal["merge", "stale"]
 ProposalStatus = Literal["pending", "approved", "declined"]
 
@@ -43,7 +44,8 @@ class Ref(BaseModel):
     outcome: OutcomeKind
     by: str
     at: datetime
-    # A cause_confirmed the engineer gave as the right cause when marking the report's wrong.
+    # Listed on the cause the engineer gave as the right one when marking the report's wrong:
+    # its cause_confirmed, and the report's Remediation Outcomes, which go with the right cause.
     correction: bool = False
     # A cause Outcome the report's later one took back, kept only when it was the last report
     # the Signature listed. It counts for no Cause verdict, and such a Signature is no Hint.

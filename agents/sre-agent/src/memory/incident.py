@@ -100,6 +100,21 @@ def cause_outcome(
     return draft, _ref(stored, outcome, by=by, at=at), correction
 
 
+def confirmed_hints(stored: dict[str, Any]) -> list[str]:
+    """The Signatures of the Hints the report's Investigation confirmed (its memory_hints).
+
+    The agent judged that their cause holds for this report, so recording
+    matches them as the same cause however differently the cause is worded.
+    """
+    hints = (stored.get("report") or {}).get("memory_hints") or []
+    return [
+        signature_id
+        for hint in hints
+        if hint.get("verdict") == "confirmed"
+        for signature_id in hint.get("signature_ids") or []
+    ]
+
+
 def _identified(stored: dict[str, Any]) -> tuple[ReportAlertContext, RootCause] | None:
     """The report's alert and top root cause; None without an identified root cause.
 

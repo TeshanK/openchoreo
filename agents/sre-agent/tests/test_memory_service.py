@@ -211,6 +211,21 @@ async def test_a_different_cause_at_the_same_origin_is_a_new_signature(memory_on
     assert await _report_ids_by_signature(memory_on) == [["r-1"], ["r-2"]]
 
 
+async def test_a_remediation_joins_the_signature_its_investigation_confirmed_as_a_hint(
+    memory_on,
+):
+    await _record(_stored_report("r-1", "orders-api", "High error rate", "500s", cause="Pool"))
+    [first] = await memory_on.by_report("r-1")
+    later = _stored_report("r-2", "orders-api", "High error rate", "500s", cause="Crash-looping")
+    later["report"]["memory_hints"] = [
+        {"signature_ids": [first.id], "verdict": "confirmed", "note": "same pool limit"}
+    ]
+
+    await _record(later)
+
+    assert await _report_ids_by_signature(memory_on) == [["r-1", "r-2"]]
+
+
 async def test_two_manual_rcas_never_match_on_their_synthetic_alert(memory_on):
     await _record(
         _stored_report(

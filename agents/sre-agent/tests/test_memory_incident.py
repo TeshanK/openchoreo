@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from common.memory import Remediation
-from src.memory.incident import cause_outcome, remediation_outcome
+from src.memory.incident import cause_outcome, confirmed_hints, remediation_outcome
 from src.models.rca_report import LogEvidence, LogLevel, LogLine, NoRootCauseIdentified
 from src.models.remediation_result import ActionStatus, EnvVarChange, FileChange, ResourceChange
 from tests.factories import (
@@ -314,3 +314,18 @@ def test_a_stored_report_with_more_recommended_actions_than_the_schema_allows_is
     assert confirmed is not None and confirmed[0].cause_text.startswith(
         "orders-db hit its connection limit"
     )
+
+
+def test_confirmed_hints_are_the_signatures_of_hints_the_investigation_confirmed():
+    stored = _stored(_report())
+    stored["report"]["memory_hints"] = [
+        {"signature_ids": ["sig-a", "sig-b"], "verdict": "confirmed", "note": "same 5Mi limit"},
+        {"signature_ids": ["sig-c"], "verdict": "ruled_out", "note": "no OOMKilled"},
+        {"signature_ids": ["sig-d"], "verdict": "confirmed", "note": "same events"},
+    ]
+
+    assert confirmed_hints(stored) == ["sig-a", "sig-b", "sig-d"]
+
+
+def test_a_report_without_memory_hints_confirmed_none():
+    assert confirmed_hints(_stored(_report())) == []

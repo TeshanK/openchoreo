@@ -25,7 +25,13 @@ from common.memory import (
 )
 from src.config import settings
 from src.helpers import AlertScope
-from src.memory.incident import KIND, PERMISSIONS, cause_outcome, remediation_outcome
+from src.memory.incident import (
+    KIND,
+    PERMISSIONS,
+    cause_outcome,
+    confirmed_hints,
+    remediation_outcome,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +162,12 @@ async def record_cause(
         )
     draft, ref, correction = outcome
     signatures = await record_cause_outcome(
-        get_memory_store(), draft, ref, get_embedder(), correction=correction
+        get_memory_store(),
+        draft,
+        ref,
+        get_embedder(),
+        correction=correction,
+        confirmed_hints=confirmed_hints(stored),
     )
     logger.info(
         "Recorded %s on report %s in Signatures %s",
@@ -182,7 +193,12 @@ async def record_action_outcomes(
             outcome = remediation_outcome(stored, index, by=by, at=at)
             if outcome is None:
                 continue
-            signature = await record_outcome(get_memory_store(), *outcome, embedder=get_embedder())
+            signature = await record_outcome(
+                get_memory_store(),
+                *outcome,
+                embedder=get_embedder(),
+                confirmed_hints=confirmed_hints(stored),
+            )
             logger.info(
                 "Recorded report %s action %d in Signature %s",
                 stored.get("reportId"),

@@ -13,12 +13,23 @@ from common.memory.store import MemoryStore
 
 
 async def matches(
-    store: MemoryStore, draft: Signature, exclude: Collection[str] = ()
+    store: MemoryStore,
+    draft: Signature,
+    exclude: Collection[str] = (),
+    confirmed_hints: Collection[str] = (),
 ) -> list[Signature]:
     """Signatures in the draft's project the draft matches, best first, none of `exclude`.
 
     `draft` is the Signature the Outcome would record, with its embeddings. The
     same cause is decided as search_by_cause groups causes (see same_cause).
+    `confirmed_hints` are the Signatures the report's Investigation confirmed
+    as Hints: the agent judged that their cause holds here, so each has the
+    same symptoms and cause as the draft however its cause is worded, and
+    they come first. A cause engineers confirmed and one they marked wrong are
+    never the same cause, however alike. A Signature whose cause engineers
+    marked wrong matches an unreviewed draft only when no other Signature
+    does: a cause alike to it and to one not marked wrong, such as the
+    correction engineers gave for it, goes with the latter.
     """
     scope = MemoryScope(namespace=draft.namespace, project=draft.project)
     candidates = await store.candidates(scope, draft.kind, include_stale=True)
@@ -27,11 +38,24 @@ async def matches(
         for candidate in candidates
         if candidate.id not in exclude
         and set(draft.origins) & set(candidate.origins)
-        and _same_remediation(draft.remediation, candidate.remediation)
-        and _same_symptoms(draft, candidate)
-        and same_cause(draft, candidate)
+        and not _opposite_verdicts(draft, candidate)
+        and same_remediation(draft.remediation, candidate.remediation)
+        and (
+            candidate.id in confirmed_hints
+            or (_same_symptoms(draft, candidate) and same_cause(draft, candidate))
+        )
     ]
-    return sorted(found, key=lambda candidate: _closeness(draft, candidate), reverse=True)
+    not_marked_wrong = [candidate for candidate in found if candidate.cause_verdict != "incorrect"]
+    return sorted(
+        not_marked_wrong or found,
+        key=lambda candidate: (candidate.id in confirmed_hints, _closeness(draft, candidate)),
+        reverse=True,
+    )
+
+
+def _opposite_verdicts(a: Signature, b: Signature) -> bool:
+    """One's cause confirmed and the other's marked wrong."""
+    return {a.cause_verdict, b.cause_verdict} == {"correct", "incorrect"}
 
 
 def _closeness(draft: Signature, candidate: Signature) -> tuple[float, float, datetime]:
@@ -45,7 +69,7 @@ def _closeness(draft: Signature, candidate: Signature) -> tuple[float, float, da
     )
 
 
-def _same_remediation(a: Remediation | None, b: Remediation | None) -> bool:
+def same_remediation(a: Remediation | None, b: Remediation | None) -> bool:
     """The same decision on the same target, or both without a Remediation.
 
     Applied and dismissed stay apart, so a Signature's decision, and the
