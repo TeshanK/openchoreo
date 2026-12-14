@@ -2283,6 +2283,55 @@
           "title": "logLevel",
           "type": "string"
         },
+        "memory": {
+          "additionalProperties": false,
+          "description": "Incident memory. Engineers' Outcomes on RCA reports (actions applied or dismissed, causes confirmed or marked wrong) are kept per project, and later investigations search them for the same failure. Stored in the report database (see reportBackend), or in the one at MEMORY_DB_URL when secretName has that key. On PostgreSQL, install the pgvector extension to compare embeddings in the database. The agent creates the extension if its database user may, and otherwise compares them itself, with the same results.",
+          "properties": {
+            "embedding": {
+              "additionalProperties": false,
+              "description": "Embeddings for finding past failures by meaning, from an OpenAI-compatible embeddings endpoint",
+              "properties": {
+                "baseUrl": {
+                  "default": "",
+                  "description": "Base URL of the embeddings endpoint. Empty uses llm.baseUrl. Its API key is MEMORY_EMBEDDING_API_KEY in secretName, or RCA_LLM_API_KEY without it.",
+                  "title": "baseUrl",
+                  "type": "string"
+                },
+                "model": {
+                  "default": "",
+                  "description": "Embedding model name (e.g., text-embedding-3-small). When empty, memory is searched only by alert rule, component and cause location. Changing the model needs no migration, but failures recorded with another model are then found only that way.",
+                  "title": "model",
+                  "type": "string"
+                }
+              },
+              "required": [],
+              "title": "embedding",
+              "type": "object"
+            },
+            "enabled": {
+              "default": false,
+              "description": "Enable incident memory",
+              "title": "enabled",
+              "type": "boolean"
+            },
+            "record": {
+              "default": true,
+              "description": "Record engineers' Outcomes on RCA reports. When false, memory is searched but nothing is added to it.",
+              "title": "record",
+              "type": "boolean"
+            },
+            "topK": {
+              "default": 3,
+              "description": "How many past failures a memory search returns",
+              "minimum": 1,
+              "title": "topK",
+              "type": "integer"
+            }
+          },
+          "required": [],
+          "title": "memory",
+          "type": "object"
+        },
         "name": {
           "default": "sre-agent",
           "description": "Name of the RCA agent deployment",
@@ -2424,7 +2473,7 @@
         },
         "secretName": {
           "default": "rca-agent-secret",
-          "description": "Name of an existing Secret injected via envFrom into the RCA agent container. Required keys - RCA_LLM_API_KEY unless llm.auth is azure, and OAUTH_CLIENT_SECRET unless oauth.clientAssertionFile is set. Optional keys - SQL_BACKEND_URI (when reportBackend is postgresql). Set to an empty string to mount no Secret when none of these keys is needed (llm.auth is azure, oauth.clientAssertionFile is set and reportBackend is sqlite).",
+          "description": "Name of an existing Secret injected via envFrom into the RCA agent container. Required keys - RCA_LLM_API_KEY unless llm.auth is azure, and OAUTH_CLIENT_SECRET unless oauth.clientAssertionFile is set. Optional keys - SQL_BACKEND_URI (when reportBackend is postgresql), MEMORY_DB_URL and MEMORY_EMBEDDING_API_KEY (see memory). Set to an empty string to mount no Secret when none of these keys is needed (llm.auth is azure, oauth.clientAssertionFile is set and reportBackend is sqlite).",
           "title": "secretName",
           "type": "string"
         },

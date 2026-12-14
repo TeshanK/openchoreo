@@ -158,6 +158,19 @@ jobs:
   agent-tests:
     name: Agent Tests
     runs-on: ubuntu-24.04
+    services:
+      # For the sre-agent's incident memory tests, which run on SQLite alone without it.
+      postgres:
+        image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Clone the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -174,6 +187,8 @@ jobs:
         # uv reads each agent's .python-version (3.14) and provisions the
         # interpreter. ruff lint/format is intentionally deferred until the
         # pre-existing src/ debt is cleaned up; this gates on pytest only.
+        env:
+          MEMORY_TEST_POSTGRES_URL: postgresql+asyncpg://postgres:test@localhost:5432/postgres
         run: make python.test
 
   package-helm:

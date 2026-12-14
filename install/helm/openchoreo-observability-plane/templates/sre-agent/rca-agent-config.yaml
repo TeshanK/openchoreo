@@ -37,6 +37,19 @@ data:
   AUTH_CONFIG_PATH: /etc/openchoreo/auth-config.yaml
   LOG_LEVEL: {{ .Values.rca.logLevel | quote }}
   REMED_AGENT: {{ .Values.rca.remedAgent | quote }}
+  {{- with .Values.rca.memory }}
+  {{- if .enabled }}
+  MEMORY_ENABLED: "true"
+  MEMORY_RECORD: {{ .record | quote }}
+  MEMORY_TOP_K: {{ .topK | quote }}
+  {{- if .embedding.model }}
+  MEMORY_EMBEDDING_MODEL: {{ .embedding.model | quote }}
+  {{- end }}
+  {{- if .embedding.baseUrl }}
+  MEMORY_EMBEDDING_BASE_URL: {{ .embedding.baseUrl | quote }}
+  {{- end }}
+  {{- end }}
+  {{- end }}
   {{- if .Values.rca.cors.allowedOrigins }}
   CORS_ALLOWED_ORIGINS: {{ join "," .Values.rca.cors.allowedOrigins | quote }}
   {{- end }}

@@ -1,32 +1,43 @@
 # Copyright 2026 The OpenChoreo Authors
 # SPDX-License-Identifier: Apache-2.0
 
-"""SQLAlchemy store for Signatures and Proposals, on the agent's own engine (SQLite or Postgres)."""
+"""SQLAlchemy store for Signatures and Proposals, on the agent's own engine (SQLite or Postgres).
+
+Postgres is shared by several agents when they use one database: each Signature
+names the agent that recorded it.
+"""
 
 import json
 import logging
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     Boolean,
     Column,
+    ColumnElement,
+    Double,
     Index,
-    LargeBinary,
     MetaData,
     String,
     Table,
     Text,
+    and_,
+    case,
     cast,
     exists,
     func,
+    or_,
     select,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.types import TypeEngine
 
 from common.memory.embeddings import cosine
 from common.memory.models import (
@@ -42,37 +53,11 @@ from common.memory.models import (
     is_cause_outcome_of,
     lists_report,
 )
+from common.memory.vectors import VectorBlob, ensure_pgvector
 
 logger = logging.getLogger(__name__)
 
 metadata = MetaData()
-
-memory_signatures = Table(
-    "memory_signatures",
-    metadata,
-    Column("id", String, primary_key=True),
-    Column("agent", String, nullable=False),
-    Column("kind", String, nullable=False),
-    Column("namespace", String, nullable=False),
-    Column("project", String, nullable=False),
-    Column("origins", Text, nullable=False),
-    Column("keys", Text, nullable=False),
-    Column("symptom_text", Text, nullable=False),
-    Column("symptom_embedding", LargeBinary, nullable=True),
-    Column("cause_text", Text, nullable=False),
-    Column("cause_embedding", LargeBinary, nullable=True),
-    Column("embedding_model", String, nullable=True),
-    Column("remediation", Text, nullable=True),
-    Column("cause_verdict", String, nullable=False),
-    Column("remediation_result", String, nullable=False),
-    Column("stale", Boolean, nullable=False),
-    Column("refs", Text, nullable=False),
-    Column("body", Text, nullable=False),
-    Column("notes", Text, nullable=False),
-    Column("created_at", String, nullable=False),
-    Column("last_seen_at", String, nullable=False),
-    Index("idx_memory_signatures_scope_kind", "namespace", "project", "kind"),
-)
 
 memory_proposals = Table(
     "memory_proposals",
@@ -91,35 +76,97 @@ memory_proposals = Table(
     Index("idx_memory_proposals_scope_status", "namespace", "project", "status"),
 )
 
+# Postgres only; its expression is the one by_report's containment query searches. Not part of
+# the table, so that a table created before it gets it too.
+_REFS_INDEX = "idx_memory_signatures_refs"
+_CREATE_REFS_INDEX = (
+    f"CREATE INDEX {_REFS_INDEX} ON memory_signatures "
+    "USING gin (CAST(refs AS JSONB) jsonb_path_ops)"
+)
+
+# Key of the Postgres advisory lock held while the tables are created: any fixed number.
+_INITIALIZE_LOCK = 0x6D656D6F7279  # "memory"
+
+# How many Signatures compared by embedding a search ranks, the most alike first. Far more
+# than a search returns, so that boosts and grouping by cause have enough to choose from.
+_MOST_ALIKE = 50
+
+
+def _signatures_table(embedding: TypeEngine[Any]) -> Table:
+    return Table(
+        "memory_signatures",
+        MetaData(),
+        Column("id", String, primary_key=True),
+        Column("agent", String, nullable=False),
+        Column("kind", String, nullable=False),
+        Column("namespace", String, nullable=False),
+        Column("project", String, nullable=False),
+        Column("origins", Text, nullable=False),
+        Column("keys", Text, nullable=False),
+        Column("symptom_text", Text, nullable=False),
+        Column("symptom_embedding", embedding, nullable=True),
+        Column("cause_text", Text, nullable=False),
+        Column("cause_embedding", embedding, nullable=True),
+        Column("embedding_model", String, nullable=True),
+        Column("remediation", Text, nullable=True),
+        Column("cause_verdict", String, nullable=False),
+        Column("remediation_result", String, nullable=False),
+        Column("stale", Boolean, nullable=False),
+        Column("refs", Text, nullable=False),
+        Column("body", Text, nullable=False),
+        Column("notes", Text, nullable=False),
+        Column("created_at", String, nullable=False),
+        Column("last_seen_at", String, nullable=False),
+        Index("idx_memory_signatures_scope_kind", "namespace", "project", "kind"),
+    )
+
 
 class MemoryStore:
     def __init__(self, engine: AsyncEngine) -> None:
         self.engine = engine
         self._is_sqlite = engine.dialect.name == "sqlite"
+        self._use_vectors(False)
+
+    def _use_vectors(self, pgvector: bool) -> None:
+        self._pgvector = pgvector
+        self._signatures = _signatures_table(Vector() if pgvector else VectorBlob())
 
     async def initialize(self) -> None:
+        """Create the tables that are missing, and find out how this database stores embeddings."""
         if self._is_sqlite and (db_path := str(self.engine.url.database or "")) not in (
             "",
             ":memory:",
         ):
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         async with self.engine.begin() as conn:
+            if not self._is_sqlite:
+                # One at a time: agents sharing the database may start together.
+                await conn.execute(select(func.pg_advisory_xact_lock(_INITIALIZE_LOCK)))
+                self._use_vectors(await ensure_pgvector(conn, self._signatures.name))
             await conn.run_sync(metadata.create_all)
-        logger.info("Memory store initialized")
+            await conn.run_sync(self._signatures.metadata.create_all)
+            # Looked up first: IF NOT EXISTS still fails for a role that doesn't own the table.
+            if not self._is_sqlite and not await conn.scalar(select(func.to_regclass(_REFS_INDEX))):
+                await conn.execute(text(_CREATE_REFS_INDEX))
+        logger.info(
+            "Memory store initialized on %s, embeddings as %s",
+            self.engine.dialect.name,
+            "pgvector vectors" if self._pgvector else "blobs",
+        )
 
     async def add(self, signature: Signature) -> None:
         async with self.engine.begin() as conn:
-            await conn.execute(memory_signatures.insert().values(**_to_row(signature)))
+            await conn.execute(self._signatures.insert().values(**_to_row(signature)))
 
     async def get(self, signature_id: str) -> Signature | None:
-        stmt = select(memory_signatures).where(memory_signatures.c.id == signature_id)
+        stmt = select(self._signatures).where(self._signatures.c.id == signature_id)
         async with self.engine.connect() as conn:
             row = (await conn.execute(stmt)).mappings().fetchone()
         return _from_row(row) if row else None
 
     async def by_report(self, report_id: str) -> list[Signature]:
         """Signatures with a Ref to this RCA report."""
-        stmt = select(memory_signatures).where(self._has_ref_to(report_id))
+        stmt = select(self._signatures).where(self._has_ref_to(report_id))
         async with self.engine.connect() as conn:
             rows = (await conn.execute(stmt)).mappings().fetchall()
         return [_from_row(row) for row in rows]
@@ -138,8 +185,8 @@ class MemoryStore:
             row = (
                 (
                     await conn.execute(
-                        select(memory_signatures)
-                        .where(memory_signatures.c.id == signature_id)
+                        select(self._signatures)
+                        .where(self._signatures.c.id == signature_id)
                         .with_for_update()
                     )
                 )
@@ -152,8 +199,8 @@ class MemoryStore:
             signature.cause_verdict = cause_verdict_of(signature.refs)
             signature.stale = False
             await conn.execute(
-                memory_signatures.update()
-                .where(memory_signatures.c.id == signature_id)
+                self._signatures.update()
+                .where(self._signatures.c.id == signature_id)
                 .values(
                     refs=_to_row(signature)["refs"],
                     cause_verdict=signature.cause_verdict,
@@ -170,17 +217,7 @@ class MemoryStore:
         it is no longer a Hint, but its history stays. Locked as in attach.
         """
         async with self.engine.begin() as conn:
-            row = (
-                (
-                    await conn.execute(
-                        select(memory_signatures)
-                        .where(memory_signatures.c.id == signature_id)
-                        .with_for_update()
-                    )
-                )
-                .mappings()
-                .fetchone()
-            )
+            row = await self._locked(conn, signature_id)
             if row is None:
                 return
             signature = _from_row(row)
@@ -189,8 +226,8 @@ class MemoryStore:
             if not signature.refs and taken:
                 signature.refs = [taken[-1].model_copy(update={"withdrawn": True})]
             await conn.execute(
-                memory_signatures.update()
-                .where(memory_signatures.c.id == signature_id)
+                self._signatures.update()
+                .where(self._signatures.c.id == signature_id)
                 .values(
                     refs=_to_row(signature)["refs"],
                     cause_verdict=cause_verdict_of(signature.refs),
@@ -206,7 +243,7 @@ class MemoryStore:
         no such Signature. Locked as in attach.
         """
         async with self.engine.begin() as conn:
-            row = await _locked(conn, signature_id)
+            row = await self._locked(conn, signature_id)
             if row is None:
                 return None
             signature = _from_row(row)
@@ -214,8 +251,8 @@ class MemoryStore:
             signature.cause_verdict = cause_verdict_of(signature.refs)
             changed = _to_row(signature)
             await conn.execute(
-                memory_signatures.update()
-                .where(memory_signatures.c.id == signature_id)
+                self._signatures.update()
+                .where(self._signatures.c.id == signature_id)
                 .values(
                     {
                         column: changed[column]
@@ -236,14 +273,14 @@ class MemoryStore:
     ) -> Signature | None:
         """Set a Signature's Remediation result; None if there is no such Signature."""
         async with self.engine.begin() as conn:
-            row = await _locked(conn, signature_id)
+            row = await self._locked(conn, signature_id)
             if row is None:
                 return None
             signature = _from_row(row)
             signature.remediation_result = result
             await conn.execute(
-                memory_signatures.update()
-                .where(memory_signatures.c.id == signature_id)
+                self._signatures.update()
+                .where(self._signatures.c.id == signature_id)
                 .values(remediation_result=result)
             )
         return signature
@@ -251,14 +288,14 @@ class MemoryStore:
     async def add_note(self, signature_id: str, note: Note) -> Signature | None:
         """Add a note to a Signature; None if there is no such Signature."""
         async with self.engine.begin() as conn:
-            row = await _locked(conn, signature_id)
+            row = await self._locked(conn, signature_id)
             if row is None:
                 return None
             signature = _from_row(row)
             signature.notes.append(note)
             await conn.execute(
-                memory_signatures.update()
-                .where(memory_signatures.c.id == signature_id)
+                self._signatures.update()
+                .where(self._signatures.c.id == signature_id)
                 .values(notes=_to_row(signature)["notes"])
             )
         return signature
@@ -267,13 +304,9 @@ class MemoryStore:
         self, scope: MemoryScope, kind: str, *, include_stale: bool = False
     ) -> list[Signature]:
         """Signatures of one kind in one project; current ones only unless include_stale."""
-        stmt = select(memory_signatures).where(
-            memory_signatures.c.namespace == scope.namespace,
-            memory_signatures.c.project == scope.project,
-            memory_signatures.c.kind == kind,
-        )
+        stmt = select(self._signatures).where(*self._in_scope(scope, kind))
         if not include_stale:
-            stmt = stmt.where(memory_signatures.c.stale.is_(False))
+            stmt = stmt.where(self._signatures.c.stale.is_(False))
         async with self.engine.connect() as conn:
             rows = (await conn.execute(stmt)).mappings().fetchall()
         return [_from_row(row) for row in rows]
@@ -289,10 +322,11 @@ class MemoryStore:
 
         The similarity is the cosine between the query vector and the Signature's
         symptom embedding, or None when either is missing or the embedding came
-        from another model or has another size. Ranking is left to the caller.
+        from another model or has another size. Of those with one, only the
+        _MOST_ALIKE most alike are returned. Ranking is left to the caller.
         """
         return await self._similarities(
-            scope, kind, query_vector, embedding_model, lambda s: s.symptom_embedding
+            scope, kind, query_vector, embedding_model, "symptom_embedding"
         )
 
     async def cause_similarities(
@@ -304,7 +338,7 @@ class MemoryStore:
     ) -> list[tuple[Signature, float | None]]:
         """As symptom_similarities, against each Signature's cause embedding."""
         return await self._similarities(
-            scope, kind, query_vector, embedding_model, lambda s: s.cause_embedding
+            scope, kind, query_vector, embedding_model, "cause_embedding"
         )
 
     async def _similarities(
@@ -313,21 +347,85 @@ class MemoryStore:
         kind: str,
         query_vector: list[float] | None,
         embedding_model: str | None,
-        embedding_of: Callable[[Signature], list[float] | None],
+        column: Literal["symptom_embedding", "cause_embedding"],
     ) -> list[tuple[Signature, float | None]]:
+        if query_vector is not None and self._pgvector:
+            return await self._vector_similarities(
+                scope, kind, query_vector, embedding_model, column
+            )
         # A Signature backed only by withdrawn Outcomes is no Hint.
         candidates = [s for s in await self.candidates(scope, kind) if lists_report(s)]
         if query_vector is None:
             return [(signature, None) for signature in candidates]
-        return [
-            (
-                signature,
-                cosine(query_vector, embedding_of(signature))
+        compared, not_compared = [], []
+        for signature in candidates:
+            similarity = (
+                cosine(query_vector, getattr(signature, column))
                 if signature.embedding_model == embedding_model
-                else None,
+                else None
             )
-            for signature in candidates
-        ]
+            if similarity is None:
+                not_compared.append((signature, None))
+            else:
+                compared.append((signature, similarity))
+        compared.sort(key=lambda pair: (pair[1], pair[0].last_seen_at), reverse=True)
+        return [*compared[:_MOST_ALIKE], *not_compared]
+
+    async def _vector_similarities(
+        self,
+        scope: MemoryScope,
+        kind: str,
+        query_vector: list[float],
+        embedding_model: str | None,
+        column: Literal["symptom_embedding", "cause_embedding"],
+    ) -> list[tuple[Signature, float | None]]:
+        """_similarities computed by pgvector: the same Signatures with the same similarities."""
+        signatures = self._signatures.c
+        embedding = signatures[column]
+        cosine_similarity = 1 - embedding.cosine_distance(query_vector)
+        # A CASE, because comparing vectors of different sizes is an error. An all-zero vector
+        # has no direction: pgvector gives NaN, cosine() 0.
+        similarity = case(
+            (
+                and_(
+                    signatures.embedding_model == embedding_model,
+                    func.vector_dims(embedding) == len(query_vector),
+                ),
+                func.coalesce(func.nullif(cosine_similarity, cast(float("nan"), Double)), 0.0),
+            ),
+        )
+        candidates = (
+            select(self._signatures, similarity.label("similarity"))
+            .where(
+                *self._in_scope(scope, kind),
+                signatures.stale.is_(False),
+                # As lists_report: a Signature backed only by withdrawn Outcomes is no Hint.
+                cast(signatures.refs, JSONB).path_exists("$[*] ? (!(@.withdrawn == true))"),
+            )
+            .subquery()
+        )
+        position = func.row_number().over(
+            order_by=(
+                candidates.c.similarity.desc().nulls_last(),
+                candidates.c.last_seen_at.desc(),
+            )
+        )
+        ranked = select(candidates, position.label("position")).subquery()
+        stmt = (
+            select(ranked)
+            .where(or_(ranked.c.position <= _MOST_ALIKE, ranked.c.similarity.is_(None)))
+            .order_by(ranked.c.position)
+        )
+        async with self.engine.connect() as conn:
+            rows = (await conn.execute(stmt)).mappings().fetchall()
+        return [(_from_row(row), row["similarity"]) for row in rows]
+
+    def _in_scope(self, scope: MemoryScope, kind: str) -> tuple[ColumnElement[bool], ...]:
+        return (
+            self._signatures.c.namespace == scope.namespace,
+            self._signatures.c.project == scope.project,
+            self._signatures.c.kind == kind,
+        )
 
     async def add_proposal(self, proposal: Proposal) -> None:
         async with self.engine.begin() as conn:
@@ -344,8 +442,8 @@ class MemoryStore:
         signature_ids = json.dumps(proposal.signature_ids)
         async with self.engine.begin() as conn:
             await conn.execute(
-                select(memory_signatures.c.id)
-                .where(memory_signatures.c.id.in_(proposal.signature_ids))
+                select(self._signatures.c.id)
+                .where(self._signatures.c.id.in_(proposal.signature_ids))
                 .with_for_update()
             )
             row = (
@@ -396,30 +494,30 @@ class MemoryStore:
             row = (await conn.execute(stmt)).mappings().fetchone()
         return _proposal_from_row(row) if row else None
 
+    async def _locked(self, conn: AsyncConnection, signature_id: str) -> Any:
+        """A Signature's row, locked until the transaction ends (Postgres; SQLite serializes
+        writes)."""
+        return (
+            (
+                await conn.execute(
+                    select(self._signatures)
+                    .where(self._signatures.c.id == signature_id)
+                    .with_for_update()
+                )
+            )
+            .mappings()
+            .fetchone()
+        )
+
     def _has_ref_to(self, report_id: str) -> Any:
         if self._is_sqlite:
-            refs = func.json_each(memory_signatures.c.refs).table_valued("value")
+            refs = func.json_each(self._signatures.c.refs).table_valued("value")
             return exists(
                 select(1)
                 .select_from(refs)
                 .where(func.json_extract(refs.c.value, "$.report_id") == report_id)
             )
-        return cast(memory_signatures.c.refs, JSONB).contains([{"report_id": report_id}])
-
-
-async def _locked(conn: AsyncConnection, signature_id: str) -> Any:
-    """A Signature's row, locked until the transaction ends (Postgres; SQLite serializes writes)."""
-    return (
-        (
-            await conn.execute(
-                select(memory_signatures)
-                .where(memory_signatures.c.id == signature_id)
-                .with_for_update()
-            )
-        )
-        .mappings()
-        .fetchone()
-    )
+        return cast(self._signatures.c.refs, JSONB).contains([{"report_id": report_id}])
 
 
 def _add_ref(signature: Signature, ref: Ref) -> None:
@@ -448,9 +546,9 @@ def _to_row(signature: Signature) -> dict[str, Any]:
         "origins": json.dumps(signature.origins),
         "keys": json.dumps(signature.keys),
         "symptom_text": signature.symptom_text,
-        "symptom_embedding": _vector_to_blob(signature.symptom_embedding),
+        "symptom_embedding": signature.symptom_embedding,
         "cause_text": signature.cause_text,
-        "cause_embedding": _vector_to_blob(signature.cause_embedding),
+        "cause_embedding": signature.cause_embedding,
         "embedding_model": signature.embedding_model,
         "remediation": signature.remediation.model_dump_json() if signature.remediation else None,
         "cause_verdict": signature.cause_verdict,
@@ -474,9 +572,9 @@ def _from_row(row: Any) -> Signature:
         origins=json.loads(row["origins"]),
         keys=json.loads(row["keys"]),
         symptom_text=row["symptom_text"],
-        symptom_embedding=_blob_to_vector(row["symptom_embedding"]),
+        symptom_embedding=_to_list(row["symptom_embedding"]),
         cause_text=row["cause_text"],
-        cause_embedding=_blob_to_vector(row["cause_embedding"]),
+        cause_embedding=_to_list(row["cause_embedding"]),
         embedding_model=row["embedding_model"],
         remediation=(
             Remediation.model_validate_json(row["remediation"]) if row["remediation"] else None
@@ -524,9 +622,5 @@ def _proposal_from_row(row: Any) -> Proposal:
     )
 
 
-def _vector_to_blob(vector: list[float] | None) -> bytes | None:
-    return None if vector is None else np.asarray(vector, dtype=np.float32).tobytes()
-
-
-def _blob_to_vector(blob: bytes | None) -> list[float] | None:
-    return None if blob is None else np.frombuffer(blob, dtype=np.float32).tolist()
+def _to_list(vector: Any) -> list[float] | None:
+    return None if vector is None else np.asarray(vector, dtype=np.float32).tolist()

@@ -55,6 +55,22 @@ The following instructions are for local development. For deploying on OpenChore
 | `OBSERVER_MCP_URL` | OpenChoreo Observability MCP server URL |
 | `REMED_AGENT` | Enable remediation agent (default: false) |
 
+### Incident memory (Optional)
+
+Engineers' Outcomes on RCA reports are kept per project, and later investigations search them for the same failure. The Helm chart sets these from `rca.memory.*`, except `MEMORY_DB_URL` and `MEMORY_EMBEDDING_API_KEY`, which go in the Secret named by `rca.secretName`.
+
+| Variable | Description |
+|----------|-------------|
+| `MEMORY_ENABLED` | Enable incident memory (default: false) |
+| `MEMORY_RECORD` | Record Outcomes; when false, memory is only searched (default: true) |
+| `MEMORY_TOP_K` | How many Hints a search returns (default: 3) |
+| `MEMORY_DB_URL` | Database to keep memory in, e.g. `postgresql+asyncpg://…` (default: the report database, `SQL_BACKEND_URI`) |
+| `MEMORY_EMBEDDING_MODEL` | Embedding model for searching by meaning (default: none, search by alert rule, component and Origin only) |
+| `MEMORY_EMBEDDING_BASE_URL` | OpenAI-compatible embeddings endpoint (default: `RCA_LLM_BASE_URL`) |
+| `MEMORY_EMBEDDING_API_KEY` | API key for that endpoint (default: `RCA_LLM_API_KEY`) |
+
+On Postgres, embeddings are compared in the database when the [pgvector](https://github.com/pgvector/pgvector) extension can be used. The agent runs `CREATE EXTENSION IF NOT EXISTS vector` when it first creates its tables; usually only a superuser may, so have an administrator run it beforehand. Without pgvector the agent logs a warning, stores embeddings as blobs and compares them itself, with the same results. Tables keep the kind of storage they were created with: installing pgvector later doesn't convert them.
+
 ### Authentication (Optional)
 
 If authentication is enabled, create an OAuth2 client credentials grant and configure:
@@ -77,4 +93,17 @@ Run the development server:
 
 ```bash
 fastapi dev src/main.py
+```
+
+### Tests
+
+```bash
+uv run --group dev pytest
+```
+
+The incident memory tests also run on Postgres, with and without pgvector, when `MEMORY_TEST_POSTGRES_URL` names a server that has it:
+
+```bash
+docker run -d --rm --name memory-test-db -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 pgvector/pgvector:pg17
+MEMORY_TEST_POSTGRES_URL=postgresql+asyncpg://postgres:test@127.0.0.1:55432/postgres uv run --group dev pytest
 ```

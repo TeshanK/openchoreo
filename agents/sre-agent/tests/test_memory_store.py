@@ -1,7 +1,7 @@
 # Copyright 2026 The OpenChoreo Authors
 # SPDX-License-Identifier: Apache-2.0
 
-"""MemoryStore on in-memory SQLite."""
+"""MemoryStore, on each backend."""
 
 import json
 from datetime import UTC, datetime
@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import text
 
-from common.memory import MemoryScope, Ref, Remediation, Signature
+from common.memory import MemoryScope, MemoryStore, Ref, Remediation, Signature
 
 AT = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
 
@@ -156,3 +156,51 @@ async def test_symptom_similarities_cover_only_current_signatures_in_the_project
     )
 
     assert [(s.id, sim) for s, sim in similarities] == [("here", pytest.approx(1.0))]
+
+
+async def test_similarities_keep_the_50_most_alike_and_every_signature_not_compared(store):
+    # sig-00 is the least like the query, sig-59 the most.
+    for i in range(60):
+        await store.add(
+            _signature(id=f"sig-{i:02}", symptom_embedding=[1.0, 6.0 - i / 10], embedding_model="m")
+        )
+    withdrawn = _signature().refs[0].model_copy(update={"withdrawn": True})
+    for i in range(3):
+        await store.add(
+            _signature(
+                id=f"withdrawn-{i}",
+                symptom_embedding=[1.0, 0.0],
+                embedding_model="m",
+                refs=[withdrawn],
+            )
+        )
+    await store.add(_signature(id="no-embedding"))
+
+    similarities = await store.symptom_similarities(
+        MemoryScope(namespace="ns", project="shop"), "incident", [1.0, 0.0], "m"
+    )
+
+    assert {s.id for s, _ in similarities} == {
+        *(f"sig-{i:02}" for i in range(10, 60)),
+        "no-embedding",
+    }
+
+
+async def test_an_all_zero_embedding_is_not_alike_anything(store):
+    await store.add(_signature(id="zero", symptom_embedding=[0.0, 0.0], embedding_model="m"))
+
+    similarities = await store.symptom_similarities(
+        MemoryScope(namespace="ns", project="shop"), "incident", [1.0, 0.0], "m"
+    )
+
+    assert [(s.id, sim) for s, sim in similarities] == [("zero", 0.0)]
+
+
+async def test_initializing_again_keeps_the_signatures(store):
+    signature = _signature(symptom_embedding=[0.5, 0.25], embedding_model="m")
+    await store.add(signature)
+
+    restarted = MemoryStore(store.engine)
+    await restarted.initialize()
+
+    assert await restarted.get("sig-1") == signature

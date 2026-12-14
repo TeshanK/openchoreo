@@ -105,13 +105,13 @@ Optional extra `common[memory]`: `sqlalchemy[asyncio]`, `numpy`, `langchain`; `p
 | Backend | Embeddings stored as | Similarity computed |
 |---|---|---|
 | SQLite (first, then dev and tests) | float32 BLOB | numpy, brute force over the scope-filtered candidates |
-| Postgres with pgvector (from phase 3 on) | unsized `vector` column | in SQL with `<=>`, scope filter in `WHERE`, top ~50 returned |
+| Postgres with pgvector (from phase 3 on) | unsized `vector` column | in SQL with `<=>`, scope filter in `WHERE`, the 50 most alike returned |
 | Postgres without pgvector | float32 BLOB | as SQLite; a warning is logged at startup |
 
-- The store returns candidates with their raw similarities; boosts, minimum score and top-k are applied by one shared ranking function, so all backends rank the same.
-- Postgres is the user's own DB (`SQL_BACKEND_URI`): the store runs `CREATE EXTENSION IF NOT EXISTS vector` at startup and falls back to BLOB mode if that fails.
+- The store returns candidates with their raw similarities; boosts, minimum score and top-k are applied by one shared ranking function, so all backends rank the same. Every backend, SQLite too, returns the 50 most alike Signatures plus every one that can't be compared (no embedding, or another model's), which only the boosts can rank (decided 2026-12-14, AGE-16).
+- Postgres is the user's own DB (`SQL_BACKEND_URI`): the store runs `CREATE EXTENSION IF NOT EXISTS vector` at startup and falls back to BLOB mode if that fails. The extension isn't trusted, so usually an administrator has to create it first. A table keeps the storage it was created with: one created in BLOB mode stays so, with a warning, once pgvector is there. It ranks the same; converting it can be a follow-up (decided 2026-12-14, AGE-16).
 - No ANN index: one project's catalog is small and an exact scan is correct. The `vector` column is unsized, so changing the embedding model needs no migration; `embedding_model` keeps comparisons within one model. After a model change, a backfill re-embeds from the stored texts.
-- `refs` is a JSON list on the Signature row, not a separate table. Lookup by report id searches it (`json_each` on SQLite, a JSONB containment index on Postgres). Adding a Ref reads and rewrites the row inside one transaction with the row locked (`SELECT … FOR UPDATE` on Postgres; SQLite serializes writes), so two Outcomes arriving at once can't lose one.
+- `refs` is a JSON list on the Signature row, not a separate table. Lookup by report id searches it (`json_each` on SQLite, a JSONB containment index on Postgres, over the text column cast to JSONB). Adding a Ref reads and rewrites the row inside one transaction with the row locked (`SELECT … FOR UPDATE` on Postgres; SQLite serializes writes), so two Outcomes arriving at once can't lose one.
 - Default DB is the recording agent's existing report DB. Several agents can share one Postgres by pointing at the same URL (rows are told apart by `agent`).
 
 ## 3. Recording Outcomes and matching
@@ -176,7 +176,7 @@ A hit: Signature ids, Cause verdict with `cause_outcomes` (how many reports conf
   - If a hit's Origin or configuration no longer exists, call `propose_stale`.
   - A Hint under `ruled_out` goes in `excluded_causes` with that verdict as the rationale; it is the one cause that may be excluded without alert-window evidence. Record a verdict for every Hint in `memory_hints`.
 - **Config** (`src/config.py`): `memory_enabled` (default false), `memory_record` (default true), `memory_db_url` (default: report DB), `memory_top_k` (3), `memory_embedding_model` (empty = structured only), `memory_embedding_api_key`, `memory_embedding_base_url` (default: the RCA model's).
-- **Helm** (`install/helm/openchoreo-observability-plane`): `rca.memory.*` values → env vars.
+- **Helm** (`install/helm/openchoreo-observability-plane`): `rca.memory.{enabled, record, topK, embedding.model, embedding.baseUrl}` → env vars. `MEMORY_DB_URL` and `MEMORY_EMBEDDING_API_KEY` hold credentials, so they come from the Secret `rca.secretName`, like `SQL_BACKEND_URI` (AGE-16).
 
 ## 6. Outcomes, Remediation results and Proposals
 
