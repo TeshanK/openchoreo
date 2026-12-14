@@ -15,6 +15,7 @@ from common.memory import (
     Signature,
     SymptomQuery,
     SymptomWeights,
+    hints_view,
     search_by_cause,
     search_by_symptoms,
 )
@@ -224,6 +225,63 @@ async def test_hit_format(store):
         "report_ids": ["report-1", "report-2"],
         "evidence": ["orders-db logged `too many connections` at 10:02"],
     }
+
+
+def _memory_limit_change(value: str) -> dict:
+    return {
+        "target_kind": "ReleaseBinding",
+        "release_binding": "productcatalog-development",
+        "fields": [{"json_pointer": "/spec/resources/limits/memory", "value": value}],
+    }
+
+
+@pytest.mark.parametrize("by", ["symptoms", "cause"])
+async def test_a_hint_shows_each_change_its_remediation_was_applied_with_newest_first(store, by):
+    def applied(report_id: str, value: str, days: int) -> Ref:
+        ref = _ref(report_id, at=AT + timedelta(days=days))
+        return ref.model_copy(update={"change": _memory_limit_change(value)})
+
+    await store.add(
+        _signature(
+            "oom",
+            origins=["productcatalog"],
+            remediation=Remediation(
+                action="Update productcatalog's memory", target={"name": "x"}, decision="applied"
+            ),
+            remediation_result="worked",
+            refs=[
+                applied("report-1", "256Mi", 0),
+                applied("report-2", "64Mi", 1),
+                applied("report-3", "256Mi", 2),
+                _ref("report-4", at=AT + timedelta(days=3)),  # from before Refs kept the change
+            ],
+        )
+    )
+
+    if by == "symptoms":
+        query = SymptomQuery(component="productcatalog")
+        found = await search_by_symptoms(store, SHOP, "incident", query)
+    else:
+        query = CauseQuery(cause="", origin="productcatalog")
+        found = await search_by_cause(store, SHOP, "incident", query)
+
+    view = hints_view(found)
+    assert "doesn't say which" in view["note"]
+    [hit] = view["hints"]
+    assert hit["remediations"] == [
+        {
+            "action": "Update productcatalog's memory",
+            "decision": "applied",
+            "result": "worked",
+            # 256Mi was applied twice: one entry, with the last time.
+            "changes": [
+                # Without it, the result would look like it is about the values listed.
+                {"change": None, "last_at": "2026-12-04T10:00:00Z"},
+                {"change": _memory_limit_change("256Mi"), "last_at": "2026-12-03T10:00:00Z"},
+                {"change": _memory_limit_change("64Mi"), "last_at": "2026-12-02T10:00:00Z"},
+            ],
+        }
+    ]
 
 
 async def test_a_hit_without_recorded_evidence_has_none(store):

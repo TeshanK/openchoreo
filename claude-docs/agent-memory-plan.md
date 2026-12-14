@@ -60,6 +60,7 @@ class Ref(BaseModel):
     report_id: str                   # its RCA report
     outcome: Literal["remediation_applied", "remediation_dismissed", "cause_confirmed", "cause_marked_wrong"]
     by: str; at: datetime
+    change: dict[str, Any] | None    # what the report's Remediation changes, with its values
     correction: bool                 # listed on the cause given as the right one when marking the report's wrong: its cause_confirmed, and the report's Remediation Outcomes
     withdrawn: bool                  # taken back by the report's later cause Outcome; kept only as the last Ref
 
@@ -153,7 +154,7 @@ Embedding failures don't block recording: the Signature is stored without embedd
 - Signatures with the same cause are grouped into one hit, listing each Remediation with its result.
 - Stale Signatures are never returned. k = 3.
 
-A hit: Signature ids, Cause verdict with `cause_outcomes` (how many reports confirmed the cause and how many marked it wrong), how many reports (labelled alert or manual) and the last date, short symptoms, root cause, Origin, Remediations with decision and result ("result unknown" until an engineer sets it), report links, and `evidence`: what proved the cause, from the best Signature's `body["evidence"]` (added in AGE-12, so the agent knows what to look for).
+A hit: Signature ids, Cause verdict with `cause_outcomes` (how many reports confirmed the cause and how many marked it wrong), how many reports (labelled alert or manual) and the last date, short symptoms, root cause, Origin, Remediations with decision, result ("result unknown" until an engineer sets it) and `changes` (each different change applied or dismissed with its values and last time, newest first; `null` for Outcomes recorded without it, left out when none was kept; the one result doesn't say which of several worked; AGE-28), report links, and `evidence`: what proved the cause, from the best Signature's `body["evidence"]` (added in AGE-12, so the agent knows what to look for).
 
 ## 5. SRE agent integration (`agents/sre-agent`)
 
@@ -163,6 +164,7 @@ A hit: Signature ids, Cause verdict with `cause_outcomes` (how many reports conf
   - `cause_text`: top root cause summary + Origin.
   - `Ref.alert_id` comes from the stored report row's `alert_id`, which the observer supplied, not from the LLM's echo. The RCA receives the observer's alert id, not the Incident's own id. A manual RCA's report row holds a locally made `manual-…` id: the converter sets `source: manual` and leaves `alert_id` empty instead of storing it.
   - `remediation.target`: from the report's `recommended_actions` change (target kind, release binding, changed fields).
+  - `Ref.change`: the same change with its values. On the Ref, not the Remediation, because other values for the same fields are still the same Remediation: each report keeps its own (decided 2026-12-14, AGE-28). It is part of the engineer's Outcome, so copying it from the report is within ADR-0002.
 - **Report actions**: when an action's status changes to `applied` or `dismissed` (`PUT /api/v1/rca-agent/reports/{id}`), that is a Remediation Outcome and is recorded (§3).
 - **Report model**: `RCAReportWithMemory(RCAReport).memory_hints: list[MemoryHint]`, `MemoryHint{signature_ids, verdict: confirmed | ruled_out | stale | not_checked, note}`, one entry per Hint (a hit can group several Signatures). The subclass is the RCA agent's response format only when memory is on, so with memory off the schema and report are unchanged. The memory middleware adds an entry for each Hint its searches returned that the agent left out: `ruled_out` for one returned under `ruled_out`, `not_checked` for any other, with a note that the agent gave no verdict (decided 2026-12-14, AGE-26: the model skips entries despite the prompt).
 - **Prompt** (`rca_agent_prompt.j2`, only when memory is on):

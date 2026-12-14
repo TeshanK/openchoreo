@@ -33,6 +33,7 @@ from common.memory.recording import record_cause_outcome, record_outcome
 from common.memory.retrieval import (
     CauseQuery,
     CauseWeights,
+    HitChange,
     HitRemediation,
     SearchHit,
     SearchResult,
@@ -52,6 +53,7 @@ __all__ = [
     "CauseVerdict",
     "CauseWeights",
     "Embedder",
+    "HitChange",
     "HitRemediation",
     "KindPermissions",
     "MemoryAccessDenied",

@@ -1465,6 +1465,13 @@ components:
         at:
           type: string
           format: date-time
+        change:
+          type: ['object', 'null']
+          additionalProperties: true
+          description: |
+            What the report's Remediation changes, with its values: the binding and its env, files
+            and fields. Null for a cause Outcome, an action that changes no resource, and
+            Outcomes recorded before this field existed.
         correction:
           type: boolean
           description: A cause_confirmed the engineer gave as the right cause when marking the report's cause wrong.

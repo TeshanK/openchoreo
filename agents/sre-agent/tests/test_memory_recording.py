@@ -332,3 +332,33 @@ async def test_empty_symptoms_without_an_alert_are_never_the_same_symptoms(store
     second = await record_outcome(store, manual(), _ref("report-2"))
 
     assert second.id != first.id
+
+
+def _memory_limit_change(value: str) -> dict:
+    return {
+        "target_kind": "ReleaseBinding",
+        "release_binding": "productcatalog-development",
+        "fields": [{"json_pointer": "/spec/resources/limits/memory", "value": value}],
+    }
+
+
+async def test_another_reports_values_for_the_same_fields_join_the_signature_and_are_both_kept(
+    store,
+):
+    first = await record_outcome(
+        store,
+        _draft(),
+        _ref("report-1").model_copy(update={"change": _memory_limit_change("256Mi")}),
+    )
+
+    await record_outcome(
+        store,
+        _draft(),
+        _ref("report-2").model_copy(update={"change": _memory_limit_change("64Mi")}),
+    )
+
+    stored = await store.get(first.id)
+    assert [(ref.report_id, ref.change) for ref in stored.refs] == [
+        ("report-1", _memory_limit_change("256Mi")),
+        ("report-2", _memory_limit_change("64Mi")),
+    ]

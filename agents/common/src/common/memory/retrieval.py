@@ -8,10 +8,16 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel
+from pydantic import AfterValidator, BaseModel, Field
 
 from common.memory.embeddings import Embedder, cosine, embed_or_none
-from common.memory.models import CauseVerdict, MemoryScope, Signature
+from common.memory.models import (
+    REMEDIATION_OUTCOMES,
+    CauseVerdict,
+    MemoryScope,
+    Ref,
+    Signature,
+)
 from common.memory.store import MemoryStore
 
 ALERT_RULE_KEY = "alert_rule"  # set only for alert-started reports
@@ -29,7 +35,9 @@ HINTS_NOTE = (
     "The same symptoms can have a different Origin. Hints under ruled_out are causes "
     "engineers marked wrong for these symptoms: don't conclude one without new evidence. "
     "A Remediation that didn't work is a negative Hint: don't recommend it again without "
-    "saying why it would work now."
+    "saying why it would work now. A Remediation's changes are the values it was applied or "
+    "dismissed with, newest first, null where they weren't kept; with several, its result "
+    "doesn't say which one worked."
 )
 
 # The portal's entity-link tags, which the model also writes into structured fields and tool
@@ -77,10 +85,20 @@ class CauseQuery(BaseModel):
     origin: EntityName | None = None  # component or Resource suspected to hold the cause
 
 
+class HitChange(BaseModel):
+    """A change a Remediation was applied or dismissed with, its values included."""
+
+    change: dict[str, Any] | None  # None: Outcomes recorded without their change
+    last_at: datetime  # the last report's Outcome with this change
+
+
 class HitRemediation(BaseModel):
     action: str
     decision: Literal["applied", "dismissed"]
     result: Literal["result unknown", "worked", "didn't work"]
+    # Newest first, each different change once. Left out when no report kept one: Outcomes
+    # recorded before Refs had a change, or an action that changes no resource.
+    changes: list[HitChange] = Field(default_factory=list, exclude_if=lambda changes: not changes)
 
 
 class SearchHit(BaseModel):
@@ -234,6 +252,7 @@ def _hit(members: list[tuple[float, Signature]]) -> SearchHit:
                 action=s.remediation.action,
                 decision=s.remediation.decision,
                 result=_RESULT_LABELS[s.remediation_result],
+                changes=_changes(s.refs),
             )
             for s in signatures
             if s.remediation
@@ -245,6 +264,23 @@ def _hit(members: list[tuple[float, Signature]]) -> SearchHit:
         report_ids=[ref.report_id for ref in refs],
         evidence=list(best.body.get("evidence", [])),
     )
+
+
+def _changes(refs: list[Ref]) -> list[HitChange]:
+    """Each different change among the Remediation Outcomes, with its last time, newest first.
+
+    Outcomes recorded without their change are one entry of their own beside those with one:
+    the Remediation result may be about them. Empty when none has a change.
+    """
+    changes: list[HitChange] = []
+    for ref in sorted(refs, key=lambda ref: ref.at, reverse=True):
+        if (
+            ref.outcome in REMEDIATION_OUTCOMES
+            and not ref.withdrawn
+            and all(ref.change != listed.change for listed in changes)
+        ):
+            changes.append(HitChange(change=ref.change, last_at=ref.at))
+    return changes if any(listed.change is not None for listed in changes) else []
 
 
 async def search_by_cause(

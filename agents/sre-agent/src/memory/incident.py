@@ -62,7 +62,8 @@ def remediation_outcome(
             )
         }
     )
-    return draft, _ref(stored, f"remediation_{action.status.value}", by=by, at=at)
+    outcome = f"remediation_{action.status.value}"
+    return draft, _ref(stored, outcome, by=by, at=at, change=_change(action.change))
 
 
 def cause_outcome(
@@ -178,7 +179,14 @@ def _entity_names(values: Iterable[str]) -> list[str]:
     return list(dict.fromkeys(entity_name(value) for value in values))
 
 
-def _ref(stored: dict[str, Any], outcome: OutcomeKind, *, by: str, at: datetime) -> Ref:
+def _ref(
+    stored: dict[str, Any],
+    outcome: OutcomeKind,
+    *,
+    by: str,
+    at: datetime,
+    change: dict[str, Any] | None = None,
+) -> Ref:
     manual = _is_manual(stored)
     return Ref(
         source="manual" if manual else "alert",
@@ -188,6 +196,7 @@ def _ref(stored: dict[str, Any], outcome: OutcomeKind, *, by: str, at: datetime)
         outcome=outcome,
         by=by,
         at=at,
+        change=change,
     )
 
 
@@ -243,3 +252,20 @@ def _target(change: ResourceChange | None) -> dict[str, str]:
         "release_binding": change.release_binding,
         "changed": ",".join(sorted(changed)),
     }
+
+
+def _change(change: ResourceChange | None) -> dict[str, Any] | None:
+    """The change with its values, as the remediation agent writes one, without its empty lists.
+
+    Each list is sorted, so the same values in another order are the same change.
+    """
+    if change is None:
+        return None
+    ordered = change.model_copy(
+        update={
+            "env": sorted(change.env, key=lambda env: env.key),
+            "files": sorted(change.files, key=lambda file: (file.mount_path, file.key)),
+            "fields": sorted(change.fields, key=lambda field: field.json_pointer),
+        }
+    )
+    return {name: value for name, value in ordered.model_dump(mode="json").items() if value}

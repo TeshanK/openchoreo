@@ -44,6 +44,11 @@ class Ref(BaseModel):
     outcome: OutcomeKind
     by: str
     at: datetime
+    # What the report's Remediation changes, with its values, in the recording agent's own form.
+    # None for a cause Outcome, an action that changes no resource, and Refs from before this
+    # field. Kept here, not on the Remediation: other values for the same fields are still the
+    # same Remediation, so each report has its own.
+    change: dict[str, Any] | None = None
     # Listed on the cause the engineer gave as the right one when marking the report's wrong:
     # its cause_confirmed, and the report's Remediation Outcomes, which go with the right cause.
     correction: bool = False

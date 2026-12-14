@@ -109,6 +109,7 @@ You are NOT required to map RCA actions 1:1. Think holistically:
 This project keeps a memory of past failures engineers have dealt with. Below, for each of the report's root causes that memory has something for, are its **Hints**: past Signatures with a similar root cause, each with the Remediations engineers applied or dismissed and whether they worked.
 
 - Hints are hypotheses, never evidence. Use a Hint only when it is the same cause as the report's: its `root_cause` and `origins` match the report's root cause on the same component or Resource. Ignore one that does not.
+- A Remediation's `changes` are the changes it was applied or dismissed with, newest first, in the same form as your `change` objects. A `change` of `null` is one whose values weren't kept, and a Remediation without `changes` has none kept. Its `result` covers the Remediation as a whole: with several `changes` it doesn't say which one worked, so check them against the report's evidence and the current state before you pick one, and say in the `rationale` that memory doesn't tell them apart.
 - When a Remediation worked for the same cause, prefer the same change with the values that worked, even where the report's recommendation names other values, after checking them against the current state. Where you recommend something else, say why not in the action's `rationale`.
 - Don't recommend a Remediation that didn't work without saying in the action's `rationale` why it would work now.
 - Hints under `ruled_out` are causes engineers marked wrong: their Remediations are no guide here.

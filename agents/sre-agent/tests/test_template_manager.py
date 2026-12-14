@@ -346,5 +346,9 @@ def test_remed_prompt_gives_the_past_remediations_for_the_cause_and_how_to_use_t
     # reuse what worked, or say why not; never repeat what didn't without a reason
     assert "worked" in memory and "`rationale`" in memory and "why not" in memory
     assert "didn't work" in memory
+    # where a past change's values are, and that one result covers all of them
+    assert "`changes`" in memory
+    assert "doesn't say which" in memory
+    assert "null" in memory  # an Outcome whose values weren't kept
     # they inform the actions for the report's recommendations, and add none of their own
     assert "no action of its own" in memory

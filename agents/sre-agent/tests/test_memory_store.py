@@ -3,9 +3,11 @@
 
 """MemoryStore on in-memory SQLite."""
 
+import json
 from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy import text
 
 from common.memory import MemoryScope, Ref, Remediation, Signature
 
@@ -57,6 +59,26 @@ async def test_signature_round_trips(store):
     await store.add(signature)
 
     assert await store.get("sig-1") == signature
+
+
+async def test_a_signature_stored_before_outcomes_kept_their_change_still_loads(store):
+    await store.add(_signature())
+    stored_then = {
+        "source": "alert",
+        "alert_id": "alert-1",
+        "report_id": "report-1",
+        "outcome": "remediation_applied",
+        "by": "alice",
+        "at": "2026-12-01T10:00:00Z",
+        "correction": False,
+        "withdrawn": False,
+    }
+    async with store.engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE memory_signatures SET refs = :refs"), {"refs": json.dumps([stored_then])}
+        )
+
+    assert await store.get("sig-1") == _signature()
 
 
 async def test_get_returns_none_for_unknown_id(store):

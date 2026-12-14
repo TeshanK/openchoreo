@@ -116,6 +116,16 @@ def test_an_applied_action_on_a_root_cause_identified_report_becomes_a_draft():
         "outcome": "remediation_applied",
         "by": "alice",
         "at": AT,
+        "change": {
+            "target_kind": "ReleaseBinding",
+            "release_binding": "my-service-development",
+            "fields": [
+                {
+                    "json_pointer": "/spec/componentTypeEnvironmentConfigs/memoryLimit",
+                    "value": "512Mi",
+                }
+            ],
+        },
         "correction": False,
         "withdrawn": False,
     }
@@ -174,6 +184,30 @@ def test_the_remediation_target_names_every_env_file_and_field_change():
     )
 
 
+def test_the_outcome_keeps_every_value_the_action_set():
+    change = ResourceChange(
+        release_binding="orders-api-production",
+        env=[EnvVarChange(key="DB_POOL_SIZE", value="50"), EnvVarChange(key="DB_HOST", value="db")],
+        files=[FileChange(key="config.yaml", mount_path="/etc/orders/", value="pool: 50")],
+        fields=[
+            make_field_change(json_pointer="/spec/traitEnvironmentConfigs/hpa/enabled", value=False)
+        ],
+    )
+    stored = _stored(
+        _report(), actions=[make_remediation_action(status=ActionStatus.APPLIED, change=change)]
+    )
+
+    _, ref = remediation_outcome(stored, 0, by="alice", at=AT)
+
+    assert ref.change == {
+        "target_kind": "ReleaseBinding",
+        "release_binding": "orders-api-production",
+        "env": [{"key": "DB_HOST", "value": "db"}, {"key": "DB_POOL_SIZE", "value": "50"}],
+        "files": [{"key": "config.yaml", "mount_path": "/etc/orders/", "value": "pool: 50"}],
+        "fields": [{"json_pointer": "/spec/traitEnvironmentConfigs/hpa/enabled", "value": False}],
+    }
+
+
 def test_a_dismissed_action_records_a_dismissed_remediation():
     stored = _stored(
         _report(), actions=[make_remediation_action(status=ActionStatus.DISMISSED, change=None)]
@@ -185,6 +219,7 @@ def test_a_dismissed_action_records_a_dismissed_remediation():
         action="Raise the memory limit to 512Mi", target={}, decision="dismissed"
     )
     assert ref.outcome == "remediation_dismissed"
+    assert ref.change is None
 
 
 def test_a_manual_rca_is_labelled_manual_without_an_alert_id():
@@ -319,6 +354,7 @@ def test_a_confirmed_cause_is_a_draft_of_the_reports_symptom_and_cause_without_a
         "outcome": "cause_confirmed",
         "by": "bob",
         "at": AT,
+        "change": None,
         "correction": False,
         "withdrawn": False,
     }

@@ -167,6 +167,27 @@ async def test_a_correction_takes_the_reports_remediation_off_the_cause_marked_w
     ]
 
 
+async def test_a_correction_takes_the_values_the_report_applied_with_its_remediation(store):
+    change = {"release_binding": "orders-db-dev", "fields": [{"json_pointer": "/n", "value": 200}]}
+    await record_outcome(
+        store,
+        _draft(remediation=RAISE_CONNECTIONS),
+        _ref("report-1", "remediation_applied", change=change),
+    )
+
+    _, corrected = await record_cause_outcome(
+        store,
+        _draft(),
+        _ref(outcome="cause_marked_wrong"),
+        correction=_draft(cause_text="orders-db disk full (Origin: orders-db)"),
+    )
+
+    assert [(ref.outcome, ref.change) for ref in corrected.refs] == [
+        ("remediation_applied", change),
+        ("cause_confirmed", None),
+    ]
+
+
 async def test_confirming_after_a_correction_withdraws_the_correction(store):
     applied = await _applied(store)
     _, corrected = await record_cause_outcome(
