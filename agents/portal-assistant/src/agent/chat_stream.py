@@ -378,7 +378,7 @@ async def handle_stream_error(
         yield _emit_event({"type": "done", "message": ""})
 
 
-# What the user is waiting for, by check authoring tool. No trailing "…":
+# What the user is waiting for, by check authoring or incident memory tool. No trailing "…":
 # the drawer animates its own dots after the label.
 _TOOL_LABELS = {
     VALIDATE_CHECK: "Checking the rule",
@@ -387,6 +387,9 @@ _TOOL_LABELS = {
     LIST_FACT_SCHEMAS: "Reading the facts you can use",
     LIST_CHECKS: "Looking at existing checks",
     GET_CHECK: "Looking at existing checks",
+    "search_incident_signatures": "Searching incident memory",
+    "list_incident_signatures": "Reading incident memory",
+    "get_incident_signature": "Reading incident memory",
 }
 # Between a tool's result and the model's next step.
 _THINKING_STEP = {"type": "tool_call", "tool": "think", "activeForm": "Thinking"}

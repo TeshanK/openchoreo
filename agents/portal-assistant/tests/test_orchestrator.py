@@ -2635,6 +2635,12 @@ def test_check_tools_get_plain_labels():
     assert chat_stream.active_form("list_components") == "Listing components"
 
 
+def test_incident_memory_tools_get_plain_labels():
+    assert chat_stream.active_form("search_incident_signatures") == "Searching incident memory"
+    assert chat_stream.active_form("list_incident_signatures") == "Reading incident memory"
+    assert chat_stream.active_form("get_incident_signature") == "Reading incident memory"
+
+
 async def test_a_held_back_reply_says_when_the_model_starts_writing():
     steps = [("tool", "tech-insights__validate-check"), ("text", _ANSWER[:6]), ("text", _ANSWER[6:])]
 

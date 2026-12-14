@@ -47,9 +47,9 @@ class Settings(CommonSettings):
     # The observer service hosts the observability MCP endpoint at /mcp.
     observer_api_url: str = "http://observer:8080"
     # The rca-agent service hosts an MCP endpoint at /mcp exposing
-    # list_rca_reports / get_rca_report / analyze_runtime_state. Empty
-    # disables registration of the third MCP server (chat falls back to
-    # the openchoreo + observability MCPs only).
+    # list_rca_reports / get_rca_report / analyze_runtime_state and the
+    # incident memory tools. Empty disables registration of the third MCP
+    # server (chat falls back to the openchoreo + observability MCPs only).
     rca_agent_api_url: str = ""
     # Backstage's mcp-actions endpoint serving the check-authoring tools
     # (list-checks, get-check, list-fact-schemas, get-entity-facts,

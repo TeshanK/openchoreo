@@ -153,6 +153,30 @@ def test_other_chats_get_no_backstage_check_tools(case_type):
     assert _names(filtered) == ["list_components", "query_component_logs"]
 
 
+_MEMORY_READ_TOOLS = [
+    "get_incident_signature",
+    "list_incident_signatures",
+    "search_incident_signatures",
+]
+
+
+@pytest.mark.parametrize(
+    ("case_type", "expected"),
+    [
+        (None, _MEMORY_READ_TOOLS),
+        ("runtime_debug", _MEMORY_READ_TOOLS),
+        ("dependency_pending", _MEMORY_READ_TOOLS),
+        # Incident memory holds runtime failures, not builds or checks.
+        ("build_failure", []),
+        ("check_authoring", []),
+    ],
+)
+def test_chats_about_running_components_get_the_incident_memory_reads(case_type, expected):
+    tools = [_FakeTool(name=n) for n in (*_MEMORY_READ_TOOLS, "set_remediation_result")]
+
+    assert _names(_filter_tools_for_case(tools, case_type)) == expected
+
+
 def test_check_authoring_drops_create_check_as_a_write():
     filtered = _filter_tools_for_case([_FakeTool(name="tech-insights__create-check")], "check_authoring")
 

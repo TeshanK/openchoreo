@@ -6,7 +6,7 @@
 Owns:
 - per-case recursion-limit caps + tool allowlists,
 - the cached system-prompt render (which also computes per-tool
-  required-field maps and the rca-available flag),
+  required-field maps and the rca- and memory-available flags),
 - the agent assembly itself (model + tools + middleware + structured
   output).
 
@@ -87,6 +87,14 @@ _RECURSION_LIMIT_FOR_CASE: dict[str, int] = {
 }
 
 
+# The SRE agent's incident memory reads, for "has this happened before?". In
+# the chats about running components: memory holds no build failures or checks.
+_MEMORY_TOOLS = {
+    "list_incident_signatures",
+    "get_incident_signature",
+    "search_incident_signatures",
+}
+
 # Per-case tool allowlists. The MCP catalog ships ~100 tools across the
 # openchoreo + observability + rca servers; passing all of them in every
 # turn's context bloats the LLM input by 10k+ tokens AND tempts smaller
@@ -154,6 +162,8 @@ _TOOLS_FOR_CASE: dict[str, set[str]] = {
         "list_rca_reports",
         "get_rca_report",
         "analyze_runtime_state",
+        # Incident memory
+        *_MEMORY_TOOLS,
     },
     "dependency_pending": {
         # Topology — locate the dependent binding and the down dependency.
@@ -179,6 +189,8 @@ _TOOLS_FOR_CASE: dict[str, set[str]] = {
         "get_resource_tree",
         "get_resource_events",
         "get_resource_logs",
+        # Incident memory
+        *_MEMORY_TOOLS,
     },
     # check_authoring uses only the read-only check tools served by
     # Backstage's mcp-actions backend (the "backstage" MCP server), by their
@@ -329,6 +341,7 @@ def _get_or_render_prompt(
     template_context: dict[str, Any] = {
         "read_tools": read_tool_names,
         "rca_tools_available": rca_tools_available,
+        "memory_tools_available": tools_by_name.keys() >= _MEMORY_TOOLS,
     }
     if scope:
         template_context["scope"] = scope

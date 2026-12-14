@@ -29,6 +29,12 @@ Required env vars:
 
 See `src/config.py` for the full list.
 
+## Incident memory (optional)
+
+With `RCA_AGENT_API_URL` set and memory on in the SRE agent, Perch answers "has this happened before?",
+"how did we fix it last time?" and "recent incidents in my project" from the SRE agent's incident memory.
+It reads one project at a time with the user's own token (`rcareport:view` on that project) and changes nothing.
+
 ## Check authoring (optional)
 
 Check authoring chats use the check tools that Backstage's `mcp-actions` backend serves

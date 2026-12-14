@@ -38,6 +38,9 @@ READ_OVERRIDES: frozenset[str] = frozenset(
     {
         "get_component_type_creation_schema",
         "get_trait_creation_schema",
+        # The SRE agent's incident memory search. search_ is deliberately not
+        # a read prefix: it would trust any MCP server's search_* tool.
+        "search_incident_signatures",
         # Backstage's check-authoring tools that only read, by their exact
         # namespaced names: dry-run and validate evaluate an unsaved rule in
         # memory and save nothing.

@@ -135,7 +135,7 @@ class MCPClient:
         # Optional: register the rca-agent MCP server when an URL is
         # configured. Exposes list_rca_reports / get_rca_report /
         # analyze_runtime_state — used by the runtime_debug case as the
-        # Tier 2 escalation path.
+        # Tier 2 escalation path — and the incident memory tools.
         if settings.rca_agent_mcp_url:
             servers["rca"] = {
                 "transport": "streamable_http",

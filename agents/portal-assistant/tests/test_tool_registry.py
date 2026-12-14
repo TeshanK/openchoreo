@@ -79,6 +79,22 @@ def test_creation_schema_override_is_read():
     assert not is_mutating(_FakeTool(name="get_trait_creation_schema"))
 
 
+def test_incident_memory_search_is_read():
+    # search_ is no read prefix, so without its READ_OVERRIDES entry the SRE
+    # agent's memory search would be dropped from the catalog as a write.
+    for name in (
+        "search_incident_signatures",
+        "list_incident_signatures",
+        "get_incident_signature",
+    ):
+        assert not is_mutating(_FakeTool(name=name)), name
+
+
+def test_incident_memory_changes_are_mutating():
+    # A name no rule knows, next to the memory reads: it must stay a write.
+    assert is_mutating(_FakeTool(name="set_remediation_result"))
+
+
 def test_backstage_check_tools_classification():
     # dry-run-check has no read prefix, so without its READ_OVERRIDES
     # entry it would default to mutating and be dropped from the catalog.
