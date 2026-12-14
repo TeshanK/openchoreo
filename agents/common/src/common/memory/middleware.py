@@ -16,6 +16,7 @@ from common.memory.models import MemoryScope
 from common.memory.proposals import ProposalRefused, propose_stale
 from common.memory.retrieval import (
     CauseQuery,
+    SearchResult,
     SymptomQuery,
     hints_view,
     search_by_cause,
@@ -27,7 +28,11 @@ logger = logging.getLogger(__name__)
 
 
 class MemoryMiddleware(AgentMiddleware):
-    """Registers the memory tools. Never records: only engineer Outcomes do."""
+    """Registers the memory tools. Never records: only engineer Outcomes do.
+
+    `search_results` holds what the Investigation's memory searches returned, in order,
+    because summarization can drop their tool messages from the conversation.
+    """
 
     def __init__(
         self,
@@ -40,15 +45,21 @@ class MemoryMiddleware(AgentMiddleware):
         embedder: Embedder | None = None,
     ) -> None:
         super().__init__()
+        self.search_results: list[SearchResult] = []
         self.tools = [
-            _search_by_symptoms_tool(store, scope, kind, top_k, embedder),
-            _search_by_cause_tool(store, scope, kind, top_k, embedder),
+            _search_by_symptoms_tool(store, scope, kind, top_k, embedder, self.search_results),
+            _search_by_cause_tool(store, scope, kind, top_k, embedder, self.search_results),
             _propose_stale_tool(store, scope, kind, report_id),
         ]
 
 
 def _search_by_symptoms_tool(
-    store: MemoryStore, scope: MemoryScope, kind: str, top_k: int, embedder: Embedder | None
+    store: MemoryStore,
+    scope: MemoryScope,
+    kind: str,
+    top_k: int,
+    embedder: Embedder | None,
+    search_results: list[SearchResult],
 ) -> BaseTool:
     async def search(
         symptoms: Annotated[
@@ -69,6 +80,7 @@ def _search_by_symptoms_tool(
             top_k=top_k,
             embedder=embedder,
         )
+        search_results.append(hits)
         logger.info(
             "search_by_symptoms returned %d hints, %d ruled out",
             len(hits.hints),
@@ -89,7 +101,12 @@ def _search_by_symptoms_tool(
 
 
 def _search_by_cause_tool(
-    store: MemoryStore, scope: MemoryScope, kind: str, top_k: int, embedder: Embedder | None
+    store: MemoryStore,
+    scope: MemoryScope,
+    kind: str,
+    top_k: int,
+    embedder: Embedder | None,
+    search_results: list[SearchResult],
 ) -> BaseTool:
     async def search(
         cause: Annotated[str, Field(description="Your candidate root cause, in your own words.")],
@@ -106,6 +123,7 @@ def _search_by_cause_tool(
             top_k=top_k,
             embedder=embedder,
         )
+        search_results.append(hits)
         logger.info(
             "search_by_cause returned %d hints, %d ruled out", len(hits.hints), len(hits.ruled_out)
         )

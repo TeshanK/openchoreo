@@ -12,10 +12,19 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 from langchain.agents.middleware import AgentMiddleware
-from langchain_core.messages import AIMessageChunk, ToolMessage
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
 
 import src.agent.agent as agent_module
-from common.memory import MemoryMiddleware, MemoryScope, Ref, SignatureDraft, record_outcome
+from common.memory import (
+    MemoryMiddleware,
+    MemoryScope,
+    Ref,
+    Remediation,
+    SignatureDraft,
+    record_outcome,
+)
 from src.agent.agent import Agent, RCA_AGENT, REMED_AGENT, run_analysis, stream_chat
 from src.agent.middleware import LoggingMiddleware
 from src.agent.tool_registry import TOOLS
@@ -23,6 +32,7 @@ from src.config import settings
 from src.helpers import AlertScope
 from src.memory.service import memory_investigation_middleware
 from src.models import RCAReport
+from src.models.rca_report import rca_report_model
 from tests.factories import make_rca_report, make_remediation_result
 
 AUTH = httpx.BasicAuth("user", "pass")
@@ -535,3 +545,157 @@ async def test_memory_on_binds_propose_stale_to_the_investigations_report(
         MemoryScope(namespace=SCOPE.namespace, project=SCOPE.project)
     )
     assert (proposal.signature_ids, proposal.raised_by_report) == ([signature.id], "r1")
+
+
+class ScriptedModel(BaseChatModel):
+    """Answers with its messages in turn, as the model would: tool calls, then the report."""
+
+    replies: list[AIMessage]
+
+    @property
+    def _llm_type(self) -> str:
+        return "scripted"
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        return ChatResult(generations=[ChatGeneration(message=self.replies.pop(0))])
+
+
+def _search_call(tool: str, **args) -> AIMessage:
+    return AIMessage(content="", tool_calls=[{"name": tool, "args": args, "id": f"call-{tool}"}])
+
+
+async def _recorded(
+    store, report_id: str, cause: str, *, outcome: str, action: str | None = None
+) -> str:
+    """The id of a Signature recorded for the failing component c."""
+    draft = SignatureDraft(
+        agent="sre-agent",
+        kind="incident",
+        namespace=SCOPE.namespace,
+        project=SCOPE.project,
+        origins=["c"],
+        keys={"alerting_component": "c"},
+        symptom_text="c returns 500s",
+        cause_text=cause,
+        remediation=action and Remediation(action=action, target={}, decision="applied"),
+    )
+    ref = Ref(
+        source="manual",
+        alert_id=None,
+        report_id=report_id,
+        outcome=outcome,
+        by="u",
+        at=datetime(2026, 12, 1, tzinfo=UTC),
+    )
+    return (await record_outcome(store, draft, ref)).id
+
+
+async def _investigate(store, *searches: AIMessage, memory_hints: list[dict]) -> RCAReport:
+    """The report of an Investigation that made these searches and wrote these memory_hints."""
+    report = {**make_rca_report().model_dump(mode="json"), "memory_hints": memory_hints}
+    model = ScriptedModel(replies=[*searches, AIMessage(content=json.dumps(report))])
+    with (
+        patch("src.agent.agent.get_model", return_value=model),
+        patch("src.memory.service.get_memory_store", return_value=store),
+        patch("src.memory.service.get_embedder", return_value=None),
+    ):
+        agent = _make_agent(
+            template="prompts/rca_agent_prompt.j2",
+            tools=set(),
+            response_format=rca_report_model(memory_enabled=True),
+            investigation_middleware=memory_investigation_middleware(),
+        )
+        runnable, _ = await agent.create(auth=AUTH, context={"scope": SCOPE}, report_id="r1")
+        result = await runnable.ainvoke({"messages": [{"role": "user", "content": "go"}]})
+    return result["structured_response"]
+
+
+SYMPTOM_SEARCH = _search_call("search_by_symptoms", symptoms="c returns 500s", component="c")
+
+
+@pytest.mark.asyncio
+async def test_a_ruled_out_hint_the_agent_left_out_is_ruled_out_in_the_report(
+    monkeypatch, memory_store
+):
+    monkeypatch.setattr(settings, "memory_enabled", True)
+    wrong = await _recorded(memory_store, "r-old", "Disk is full", outcome="cause_marked_wrong")
+
+    report = await _investigate(memory_store, SYMPTOM_SEARCH, memory_hints=[])
+
+    [hint] = report.memory_hints
+    assert (hint.signature_ids, hint.verdict) == ([wrong], "ruled_out")
+    assert "marked this cause wrong" in hint.note
+
+
+@pytest.mark.asyncio
+async def test_a_hint_the_agent_left_out_is_not_checked_in_the_report(monkeypatch, memory_store):
+    monkeypatch.setattr(settings, "memory_enabled", True)
+    past = await _recorded(memory_store, "r-old", "Disk is full", outcome="cause_confirmed")
+
+    report = await _investigate(memory_store, SYMPTOM_SEARCH, memory_hints=[])
+
+    [hint] = report.memory_hints
+    assert (hint.signature_ids, hint.verdict) == ([past], "not_checked")
+    assert "no verdict" in hint.note
+
+
+@pytest.mark.asyncio
+async def test_the_agents_own_verdicts_are_kept_and_each_signature_is_listed_once(
+    monkeypatch, memory_store
+):
+    monkeypatch.setattr(settings, "memory_enabled", True)
+    past = await _recorded(memory_store, "r-1", "Disk is full", outcome="cause_confirmed")
+    wrong = await _recorded(memory_store, "r-2", "Pool exhausted", outcome="cause_marked_wrong")
+    own = {"signature_ids": [past], "verdict": "confirmed", "note": "`c` is at 100% disk"}
+
+    report = await _investigate(
+        memory_store,
+        SYMPTOM_SEARCH,
+        _search_call("search_by_cause", cause="Pool exhausted", origin="c"),
+        memory_hints=[own],
+    )
+
+    first, added = report.memory_hints
+    assert first.model_dump(mode="json") == own
+    assert (added.signature_ids, added.verdict) == ([wrong], "ruled_out")
+
+
+@pytest.mark.asyncio
+async def test_an_investigation_that_did_not_search_lists_no_hints(monkeypatch, memory_store):
+    monkeypatch.setattr(settings, "memory_enabled", True)
+    await _recorded(memory_store, "r-old", "Disk is full", outcome="cause_marked_wrong")
+
+    report = await _investigate(memory_store, memory_hints=[])
+
+    assert report.memory_hints == []
+
+
+@pytest.mark.asyncio
+async def test_signatures_the_agent_left_out_of_a_grouped_hint_get_an_entry_of_their_own(
+    monkeypatch, memory_store
+):
+    monkeypatch.setattr(settings, "memory_enabled", True)
+    # One cause, fixed two ways: search_by_cause returns both Signatures as one Hint.
+    judged = await _recorded(
+        memory_store, "r-1", "Disk is full", outcome="remediation_applied", action="Grow disk"
+    )
+    left_out = await _recorded(
+        memory_store, "r-2", "Disk is full", outcome="remediation_applied", action="Prune logs"
+    )
+    assert judged != left_out
+    own = {"signature_ids": [judged], "verdict": "confirmed", "note": "`c` is at 100% disk"}
+
+    report = await _investigate(
+        memory_store,
+        _search_call("search_by_cause", cause="Disk is full", origin="c"),
+        memory_hints=[own],
+    )
+
+    assert [(h.signature_ids, h.verdict) for h in report.memory_hints] == [
+        ([judged], "confirmed"),
+        ([left_out], "not_checked"),
+    ]
+    assert "these Signatures" in report.memory_hints[1].note

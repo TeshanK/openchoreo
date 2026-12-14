@@ -272,6 +272,15 @@ def test_rca_prompt_requires_a_verdict_for_every_hint_before_the_report():
     assert "`memory_hints`" in checklist
 
 
+def test_rca_prompt_asks_for_a_verdict_on_ruled_out_hints_too():
+    on = _render_rca(_MEMORY_TOOLS)
+    memory, rest = on.split("## INCIDENT MEMORY")[1].split("## BEFORE PRODUCING YOUR FINAL REPORT")
+    [rule] = [line for line in memory.splitlines() if "Record a verdict for every Hint" in line]
+    assert "including those returned under `ruled_out`" in rule
+    [item] = [line for line in rest.splitlines() if "has a verdict in `memory_hints`" in line]
+    assert "including those under `ruled_out`" in item
+
+
 def test_rca_prompt_searches_by_cause_before_the_recommendations():
     on = _render_rca(_MEMORY_TOOLS)
     memory = on.split("## INCIDENT MEMORY")[1].split("## BEFORE PRODUCING YOUR FINAL REPORT")[0]

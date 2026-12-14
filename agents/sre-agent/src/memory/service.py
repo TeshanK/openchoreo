@@ -8,7 +8,8 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from langchain.agents.middleware import AgentMiddleware
+from langchain.agents.middleware import AgentMiddleware, AgentState
+from langgraph.runtime import Runtime
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from common.auth.authz_models import ResourceHierarchy
@@ -20,6 +21,7 @@ from common.memory import (
     MemoryReader,
     MemoryScope,
     MemoryStore,
+    SearchResult,
     Signature,
     hints_view,
     record_cause_outcome,
@@ -36,12 +38,25 @@ from src.memory.incident import (
     confirmed_hints,
     remediation_outcome,
 )
-from src.models.rca_report import RCAReport, RootCauseIdentified, RootCauseWithMemory
+from src.models.rca_report import (
+    HintVerdict,
+    MemoryHint,
+    RCAReport,
+    RCAReportWithMemory,
+    RootCauseIdentified,
+    RootCauseWithMemory,
+)
 
 logger = logging.getLogger(__name__)
 
 _store: MemoryStore | None = None
 _embedder: Embedder | None = None
+
+# Notes on the memory_hints entries added for the agent: they say it gave no verdict itself.
+_NOT_CHECKED_NOTE = "The Investigation recorded no verdict for these Signatures."
+_RULED_OUT_NOTE = (
+    "Engineers marked this cause wrong. The Investigation recorded no verdict for these Signatures."
+)
 
 
 def get_memory_store() -> MemoryStore:
@@ -74,13 +89,56 @@ def get_embedder() -> Embedder | None:
     return _embedder
 
 
+class InvestigationMemoryMiddleware(MemoryMiddleware):
+    """The memory tools, and a report that accounts for every Hint they returned."""
+
+    def after_agent(
+        self,
+        state: AgentState,
+        runtime: Runtime,  # noqa: ARG002
+    ) -> dict[str, Any] | None:
+        report = state.get("structured_response")
+        if not isinstance(report, RCAReportWithMemory):
+            return None
+        missing = _missing_hints(report, self.search_results)
+        if not missing:
+            return None
+        logger.info("Adding %d Hints the report's memory_hints left out", len(missing))
+        return {
+            "structured_response": report.model_copy(
+                update={"memory_hints": [*report.memory_hints, *missing]}
+            )
+        }
+
+
+def _missing_hints(
+    report: RCAReportWithMemory, search_results: list[SearchResult]
+) -> list[MemoryHint]:
+    """An entry for each Hint returned with Signatures the report's memory_hints leaves out.
+
+    The model doesn't always follow the prompt's rule to give every Hint a verdict. An entry
+    lists only the Signatures left out: a verdict on others of the Hint isn't assumed for them.
+    """
+    listed = {id_ for hint in report.memory_hints for id_ in hint.signature_ids}
+    missing = []
+    for result in search_results:
+        returned = [(hit, HintVerdict.NOT_CHECKED, _NOT_CHECKED_NOTE) for hit in result.hints]
+        returned += [(hit, HintVerdict.RULED_OUT, _RULED_OUT_NOTE) for hit in result.ruled_out]
+        for hit, verdict, note in returned:
+            signature_ids = [id_ for id_ in hit.signature_ids if id_ not in listed]
+            if signature_ids:
+                listed.update(signature_ids)
+                missing.append(MemoryHint(signature_ids=signature_ids, verdict=verdict, note=note))
+    return missing
+
+
 def memory_investigation_middleware() -> list[Callable[[AlertScope, str], AgentMiddleware]]:
     """Per-Investigation middleware giving the RCA agent memory tools, bound to its project."""
     if not settings.memory_enabled:
         return []
 
     def build(scope: AlertScope, report_id: str) -> AgentMiddleware:
-        return MemoryMiddleware(
+        return InvestigationMemoryMiddleware(
             get_memory_store(),
             MemoryScope(namespace=scope.namespace, project=scope.project),
             report_id=report_id,

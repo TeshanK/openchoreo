@@ -933,6 +933,8 @@ components:
           description: >-
             Present only when incident memory is enabled: one entry per Hint (the past
             Signatures with one root cause, returned by memory search) with what the Investigation found.
+            A Hint the agent gave no verdict is listed as not_checked, or as ruled_out when
+            engineers had marked its cause wrong; its note says so.
             Reports made with memory off, or before this field existed, leave it out.
           items:
             $ref: '#/components/schemas/MemoryHint'
