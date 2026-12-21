@@ -1,4 +1,4 @@
-// Copyright 2026 The OpenChoreo Authors
+// Copyright 2026 The OpenRiti Authors
 // SPDX-License-Identifier: Apache-2.0
 
 package helm
@@ -25,13 +25,13 @@ func renderRCAMemoryEnv(t *testing.T, extraArgs ...string) map[string]string {
 	}
 
 	args := append([]string{
-		"template", "openchoreo", observabilityPlaneChart,
-		"--namespace", "openchoreo-observability-plane",
+		"template", "openriti", observabilityPlaneChart,
+		"--namespace", "openriti-observability-plane",
 		"--show-only", "templates/sre-agent/rca-agent-config.yaml",
 		"--set", "observer.secretName=observer-secret",
 		"--set", "observer.controlPlaneApiUrl=http://api.example.com",
 		"--set", "observer.extraEnvs=null",
-		"--set", "rca.openchoreoApiUrl=http://api.example.com",
+		"--set", "rca.openritiApiUrl=http://api.example.com",
 		"--set", "rca.enabled=true",
 	}, extraArgs...)
 

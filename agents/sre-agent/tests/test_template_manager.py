@@ -1,4 +1,4 @@
-# Copyright 2026 The OpenChoreo Authors
+# Copyright 2026 The OpenRiti Authors
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for the Jinja2 template manager."""
@@ -64,7 +64,7 @@ def test_rca_prompt_describes_release_line_scopes():
     rendered = tm.render(
         "prompts/rca_agent_prompt.j2",
         {
-            "openchoreo_tools": [],
+            "openriti_tools": [],
             "observability_tools": [_make_tool("query_component_logs")],
             "scope": _make_scope("staging"),
         },
@@ -79,7 +79,7 @@ def test_rca_prompt_scopes_resource_binding_selection():
     rendered = tm.render(
         "prompts/rca_agent_prompt.j2",
         {
-            "openchoreo_tools": [_make_tool("list_resource_release_bindings")],
+            "openriti_tools": [_make_tool("list_resource_release_bindings")],
             "observability_tools": [],
             "scope": _make_scope("staging"),
         },
@@ -89,14 +89,14 @@ def test_rca_prompt_scopes_resource_binding_selection():
 
 
 def test_rca_prompt_reflects_different_scoped_environments():
-    oc_tools = [_make_tool("list_resource_release_bindings")]
+    openriti_tools = [_make_tool("list_resource_release_bindings")]
     dev = tm.render(
         "prompts/rca_agent_prompt.j2",
-        {"openchoreo_tools": oc_tools, "observability_tools": [], "scope": _make_scope("development")},
+        {"openriti_tools": openriti_tools, "observability_tools": [], "scope": _make_scope("development")},
     )
     prod = tm.render(
         "prompts/rca_agent_prompt.j2",
-        {"openchoreo_tools": oc_tools, "observability_tools": [], "scope": _make_scope("production")},
+        {"openriti_tools": openriti_tools, "observability_tools": [], "scope": _make_scope("production")},
     )
     assert "development" in dev
     assert "production" not in dev
@@ -133,18 +133,18 @@ def test_remed_prompt_separates_schema_source_by_target_kind():
 
 
 def test_rca_prompt_scopes_alerting_component_to_its_release_line():
-    oc_tools = [_make_tool("list_release_bindings"), _make_tool("get_release_line")]
+    openriti_tools = [_make_tool("list_release_bindings"), _make_tool("get_release_line")]
     with_line = tm.render(
         "prompts/rca_agent_prompt.j2",
         {
-            "openchoreo_tools": oc_tools,
+            "openriti_tools": openriti_tools,
             "observability_tools": [],
             "scope": _make_scope("dev", "canary"),
         },
     )
     without_line = tm.render(
         "prompts/rca_agent_prompt.j2",
-        {"openchoreo_tools": oc_tools, "observability_tools": [], "scope": _make_scope("dev")},
+        {"openriti_tools": openriti_tools, "observability_tools": [], "scope": _make_scope("dev")},
     )
     assert "MUST also set `release_line` to `canary`" in with_line
     assert "`canary` for <comp:greeter>" in with_line
@@ -186,7 +186,7 @@ def test_rca_prompt_matches_the_main_line_binding_without_a_release_line():
     rendered = tm.render(
         "prompts/rca_agent_prompt.j2",
         {
-            "openchoreo_tools": [_make_tool("list_release_bindings")],
+            "openriti_tools": [_make_tool("list_release_bindings")],
             "observability_tools": [],
             "scope": _make_scope("dev", "main"),
         },
@@ -210,7 +210,7 @@ _MEMORY_TOOLS = ["search_by_symptoms", "search_by_cause", "propose_stale"]
 
 
 def _render_rca(middleware_tools=None):
-    context = {"openchoreo_tools": [], "observability_tools": [], "scope": _make_scope("dev")}
+    context = {"openriti_tools": [], "observability_tools": [], "scope": _make_scope("dev")}
     if middleware_tools is not None:
         context["middleware_tools"] = [_make_tool(n) for n in middleware_tools]
     return tm.render("prompts/rca_agent_prompt.j2", context)

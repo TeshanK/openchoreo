@@ -1,4 +1,4 @@
-# Copyright 2026 The OpenChoreo Authors
+# Copyright 2026 The OpenRiti Authors
 # SPDX-License-Identifier: Apache-2.0
 
 """SQLAlchemy store for Signatures and Proposals, on the agent's own engine (SQLite or Postgres).

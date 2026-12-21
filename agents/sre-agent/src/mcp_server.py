@@ -1,10 +1,10 @@
-# Copyright 2026 The OpenChoreo Authors
+# Copyright 2026 The OpenRiti Authors
 # SPDX-License-Identifier: Apache-2.0
 
 """MCP server exposing rca-agent capabilities to upstream LLM agents.
 
 Mounted as a sub-app at ``/mcp`` on the FastAPI app in main.py. Speaks the
-streamable HTTP MCP transport — same wire protocol the openchoreo-api
+streamable HTTP MCP transport — same wire protocol the openriti-api
 control-plane and the observer plane already expose, so the existing
 ``langchain-mcp-adapters`` client used by assistant-agent connects without
 any new code.
@@ -98,7 +98,7 @@ _background_tasks: set[asyncio.Task[Any]] = set()
 mcp_server = FastMCP(
     name="rca-agent",
     instructions=(
-        "Root-cause analysis tools for OpenChoreo runtime errors. "
+        "Root-cause analysis tools for OpenRiti runtime errors. "
         "Use list_rca_reports first to check for an existing analysis in the "
         "relevant time window before triggering analyze_runtime_state."
     ),
@@ -197,7 +197,7 @@ async def _authorize(
 
 @mcp_server.tool()
 async def list_rca_reports(
-    namespace: Annotated[str, Field(description="OpenChoreo namespace.")],
+    namespace: Annotated[str, Field(description="OpenRiti namespace.")],
     project: Annotated[str, Field(description="Project name within the namespace.")],
     environment: Annotated[
         str,
@@ -293,7 +293,7 @@ async def get_rca_report(
 
 @mcp_server.tool()
 async def analyze_runtime_state(
-    namespace: Annotated[str, Field(description="OpenChoreo namespace.")],
+    namespace: Annotated[str, Field(description="OpenRiti namespace.")],
     project: Annotated[str, Field(description="Project name.")],
     component: Annotated[
         str,
@@ -449,7 +449,7 @@ def _memory_reader() -> MemoryReader:
 
 @mcp_server.tool()
 async def list_incident_signatures(
-    namespace: Annotated[str, Field(min_length=1, description="OpenChoreo namespace.")],
+    namespace: Annotated[str, Field(min_length=1, description="OpenRiti namespace.")],
     project: Annotated[
         str, Field(min_length=1, description="Project name; memory covers one project.")
     ],
@@ -499,7 +499,7 @@ async def get_incident_signature(
 
 @mcp_server.tool()
 async def search_incident_signatures(
-    namespace: Annotated[str, Field(min_length=1, description="OpenChoreo namespace.")],
+    namespace: Annotated[str, Field(min_length=1, description="OpenRiti namespace.")],
     project: Annotated[
         str, Field(min_length=1, description="Project name; memory covers one project.")
     ],
