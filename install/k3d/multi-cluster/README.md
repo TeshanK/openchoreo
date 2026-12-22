@@ -29,6 +29,15 @@ no need to expose Kubernetes APIs externally.
 > If you're using Colima, set `K3D_FIX_DNS=0` when creating clusters.
 > See [k3d-io/k3d#1449](https://github.com/k3d-io/k3d/issues/1449).
 
+> [!IMPORTANT]
+> Running all 4 clusters requires at least 16 GiB of memory for the container runtime.
+> Without this, the clusters run out of memory and stop responding.
+>
+> ```bash
+> # On macOS with Colima
+> colima start --cpu 8 --memory 16
+> ```
+
 > [!TIP]
 > For faster setup, consider using [Image Preloading](#image-preloading) after creating clusters.
 
@@ -675,6 +684,7 @@ helm upgrade --install observability-logs-opensearch \
   --set openSearchSetup.openSearchSecretName="opensearch-admin-credentials" \
   --set openSearchCluster.credentialsSecretName="opensearch-admin-credentials" \
   --set adapter.openSearchSecretName="opensearch-admin-credentials" \
+  --set fluentBitCustomizations.clusterInstance=openriti-op \
   --set openSearch.enabled=false \
   --set openSearchCluster.enabled=true
 ```
@@ -947,6 +957,7 @@ All ports are mapped 1:1 (host:container) unless noted.
 | 11081 | Observability | OpenSearch Dashboards\*   |
 | 11082 | Observability | OpenSearch API\*          |
 | 11084 | Observability | Prometheus\*              |
+| 11085 | Observability | Gateway TLS (OpenSearch)  |
 | 11086 | Observability | OpenTelemetry\*           |
 
 \*Not 1:1 mappings (11081:5601, 11082:9200, 11084:9091, 11086:4317).
